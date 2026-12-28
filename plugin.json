@@ -1,0 +1,21 @@
+{
+  "id": "kinoplay",
+  "name": "KinoPlay",
+  "version": "0.1.0",
+  "description": "Native Rust + GPUI ultra-fast video and audio player with translucent UI and instant cached library.",
+  "author": "leonsivanaDev",
+  "platforms": ["windows"],
+  "repository": "https://github.com/leonsivanaDev/kinoplay",
+  "homepage": "https://github.com/leonsivanaDev/kinoplay",
+  "release_url": "https://github.com/leonsivanaDev/kinoplay/releases/tag/v0.1.0",
+  "download_url": "https://github.com/leonsivanaDev/kinoplay/releases/download/v0.1.0/kinoplay.exe",
+  "executable": "kinoplay.exe",
+  "icon": "assets/app_icon.png",
+  "open_with": {
+    "args": ["{file}"],
+    "extensions": [
+      "mp4", "mkv", "webm", "mov", "avi", "flv", "wmv", "ts", "m4v", "3gp", "mpg", "mpeg", "vob", "ogv",
+      "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma", "aiff", "alac"
+    ]
+  }
+}
