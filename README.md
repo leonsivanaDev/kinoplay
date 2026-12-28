@@ -1,11 +1,15 @@
 # KinoPlay
 
-Native, ultra-fast media player for Windows built with **Rust** and **GPUI**, featuring a translucent HyperGlass / Blurred interface, instant cached library loading, responsive media grid, and full-canvas playback.
+Native, ultra-fast media player for Windows built with **Rust** and **GPUI**, featuring a translucent HyperGlass / Blurred interface, instant cached library loading, responsive media grid, docked mini-player, and full-canvas playback.
+
+## Requirements
+
+- **FFmpeg (`ffmpeg` and `ffprobe`)**: KinoPlay spawns `ffmpeg` and `ffprobe` from your system `PATH` for media probing, decoding, audio extraction, and thumbnail generation. Make sure both binaries are installed and available in `PATH` (for example via `winget install Gyan.FFmpeg`).
 
 ## Features
 
-- **Instant Startup**: Preloads cached media metadata (`library_cache.json`) on the first frame while rescanning folders in the background.
-- **Translucent UI**: `Blurred` (default), `Transparent`, `Mica`, and customizable `Solid` color themes with adjustable glass opacity.
+- **Instant Startup**: Preloads cached media metadata (`%LOCALAPPDATA%\KinoPlay\library_cache.json`) on the first frame while rescanning your library folders in the background.
+- **Translucent UI**: `Blurred` (default), `Transparent`, `Mica`, and customizable `Solid` color themes (with 7 presets + custom `#RRGGBB` hex input and adjustable glass opacity).
 - **Responsive Media Grid**: Automatically adapts columns and uniform card sizes (`S`, `M`, `L`) to the window width with zero dead space.
 - **Smart Grouping & Sorting**:
   - **Date (`Fecha ↓` / `Fecha ↑`)**: `Hoy`, `Ayer`, `Esta semana`, `Este mes`, `YYYY-MM`.
@@ -16,7 +20,10 @@ Native, ultra-fast media player for Windows built with **Rust** and **GPUI**, fe
   - Docked Mini-Player in Library mode when collapsing with `v` (resizes cleanly without overlapping the grid or sidebar).
   - Interactive Queue (`Cola`) and media properties (`i`).
 - **RustyFiles & Windows Integration**:
-  - Registers `kinoplay.exe` in `HKCU\Software\Classes` (`Applications\kinoplay.exe`, `OpenWithList`, `SystemFileAssociations`, `RegisteredApplications`) for **Open With** support.
+  - Registers `kinoplay.exe` in `HKCU\Software\Classes` (`KinoPlay.Media`, `Applications\kinoplay.exe`, `OpenWithList`, `OpenWithProgids`, `RegisteredApplications`) for **Open With** support.
+  - Cleanly removes all registry entries when invoked with `kinoplay.exe --uninstall`.
+- **Privacy & Storage**:
+  - Settings, library cache, and thumbnail cache are stored locally in `%APPDATA%\KinoPlay` and `%LOCALAPPDATA%\KinoPlay`. No telemetry, no network calls, and no background tracking.
 
 ## Supported Formats
 
@@ -25,10 +32,18 @@ Native, ultra-fast media player for Windows built with **Rust** and **GPUI**, fe
 
 ## Download & Installation
 
-1. Download `kinoplay.exe` from [GitHub Releases (v0.1.0)](https://github.com/leonsivanaDev/kinoplay/releases/tag/v0.1.0).
-2. Ensure `ffmpeg` and `ffprobe` are available in your system `PATH`.
-3. Launch `kinoplay.exe` (no console window is opened in release builds).
+1. Ensure `ffmpeg` and `ffprobe` are installed in your `PATH`.
+2. Download `kinoplay-0.1.1-x64.zip` from [GitHub Releases](https://github.com/leonsivanaDev/kinoplay/releases) (built automatically via GitHub Actions).
+3. Extract and launch `kinoplay.exe` (no console window is opened in release builds).
 4. See [GUIDE.md](GUIDE.md) for usage, shortcuts, and RustyFiles integration.
+
+## Uninstall
+
+To remove Windows "Open With" registry entries added by KinoPlay:
+
+```powershell
+kinoplay.exe --uninstall
+```
 
 ## Build from Source
 

@@ -1,16 +1,20 @@
 # KinoPlay User & Integration Guide
 
-## 1. Library & Folders
-KinoPlay automatically scans your user `Music`, `Videos`, and `Downloads` folders, plus any custom folders added in **Configuracion -> Carpetas de biblioteca -> + Agregar carpeta**.
+## 1. Prerequisites
+Ensure **`ffmpeg`** and **`ffprobe`** are installed and available in your system `PATH` (for example via `winget install Gyan.FFmpeg`).
 
-## 2. Appearance
+## 2. Library & Folders
+KinoPlay scans your user `Music`, `Videos`, and `Downloads` folders automatically, plus any custom folders added in **Configuracion -> Carpetas de biblioteca -> + Agregar carpeta**.
+All configuration and cache files live cleanly in `%APPDATA%\KinoPlay` and `%LOCALAPPDATA%\KinoPlay`.
+
+## 3. Appearance
 In **Configuracion -> Apariencia y Cristal**, you can switch between:
 - **Blurred** (default translucent glass)
 - **Transparent**
 - **Mica**
 - **Solido** (choose from 7 sober presets or enter any `#RRGGBB` hex color)
 
-## 3. Keyboard Shortcuts (Player)
+## 4. Keyboard Shortcuts (Player)
 - `Space`: Play / Pause
 - `Left` / `Right`: Seek `-5s` / `+5s`
 - `Up` / `Down`: Volume `+10%` / `-10%`
@@ -19,11 +23,11 @@ In **Configuracion -> Apariencia y Cristal**, you can switch between:
 - `O`: Open file dialog
 - `Esc`: Close Properties or return to Library
 
-## 4. RustyFiles & Windows "Open With" Integration
+## 5. RustyFiles & Windows "Open With" Integration
 1. Open **Configuracion -> Integracion con Windows / RustyFiles y Cache**.
 2. Click **Asociar con RustyFiles / Windows**.
-3. Right-click any video or audio file in **RustyFiles** or Windows Explorer and select **Open with -> KinoPlay** (or set it as default).
-4. You can also launch KinoPlay directly from CLI:
+3. Right-click any video or audio file in **RustyFiles** or Windows Explorer and select **Open with -> KinoPlay**.
+4. To cleanly remove all Windows registry entries created by KinoPlay:
    ```powershell
-   kinoplay.exe "C:\path\to\video.mp4"
+   kinoplay.exe --uninstall
    ```

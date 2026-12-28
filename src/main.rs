@@ -13,7 +13,8 @@ use gpui::{
 use player::{
     clear_thumbnail_cache, ensure_thumbnail_sync, load_library_cache, probe_media,
     register_windows_file_associations, save_library_cache, scan_media_library_with_config,
-    sort_media_entries, MediaEngine, MediaEntry, MediaInfo, PlayerConfig,
+    snapshots_dir, sort_media_entries, unregister_windows_file_associations, MediaEngine,
+    MediaEntry, MediaInfo, PlayerConfig,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -658,6 +659,7 @@ impl RustyPlayApp {
             .to_string();
 
         div()
+            .id("player-controls-bar")
             .w_full()
             .px_3()
             .py_2()
@@ -865,6 +867,7 @@ impl RustyPlayApp {
         let vol_pct = if self.muted { 0.0 } else { self.volume };
 
         div()
+            .id("player-controls-bar")
             .w_full()
             .px_4()
             .py_3()
@@ -875,6 +878,12 @@ impl RustyPlayApp {
             .flex()
             .flex_col()
             .gap_1p5()
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+            }))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+            }))
             .child(
                 div()
                     .id("seek-bar-area")
@@ -904,7 +913,7 @@ impl RustyPlayApp {
                             .items_center()
                             .child(
                                 div()
-                                    .w(px((pct * 900.0).max(4.0)))
+                                    .w(gpui::relative(pct.clamp(0.0, 1.0)))
                                     .h_full()
                                     .rounded_full()
                                     .bg(rgb(0xa5b4fc)),
@@ -912,6 +921,7 @@ impl RustyPlayApp {
                             .child(
                                 div()
                                     .size(px(10.0))
+                                    .flex_shrink_0()
                                     .rounded_full()
                                     .bg(rgb(0xc7d2fe))
                                     .border_2()
@@ -1064,7 +1074,7 @@ impl RustyPlayApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let _ = this
                                             .engine
-                                            .save_snapshot(Path::new(r"d:\VIDEOS\snapshots"));
+                                            .save_snapshot(&snapshots_dir());
                                         cx.notify();
                                     })),
                             )
@@ -1730,6 +1740,7 @@ impl RustyPlayApp {
 
     fn render_playlists_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("player-controls-bar")
             .w_full()
             .py_12()
             .flex()
@@ -2264,7 +2275,7 @@ impl RustyPlayApp {
                         div()
                             .text_size(px(11.0))
                             .text_color(rgb(0x94a3b8))
-                            .child("Carpetas del sistema incluidas: Musica, Videos, Descargas, d:\\VIDEOS, d:\\SHORTS\\output, d:\\Tok Tok\\output"),
+                            .child("Carpetas del sistema incluidas: Musica, Videos, Descargas"),
                     )
                     .children(if self.config.folders.is_empty() {
                         vec![div()
@@ -3082,28 +3093,94 @@ impl RustyPlayApp {
                 )
             })
             .when(self.show_queue_drawer, |root| {
-                let drawer_list = self.active_list();
+                let drawer_items: Vec<MediaEntry> = if !self.queue.is_empty() {
+                    self.queue.clone()
+                } else {
+                    let mut list: Vec<MediaEntry> = Vec::new();
+                    if let Some(ref cur) = self.current_path {
+                        if let Some(parent) = cur.parent() {
+                            list = self
+                                .library
+                                .iter()
+                                .filter(|m| m.path.parent() == Some(parent))
+                                .take(50)
+                                .cloned()
+                                .collect();
+                        }
+                        if !list.iter().any(|m| &m.path == cur) {
+                            list.insert(
+                                0,
+                                MediaEntry {
+                                    path: cur.clone(),
+                                    name: cur
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("Actual")
+                                        .to_string(),
+                                    is_audio: false,
+                                    thumb_path: None,
+                                    size_mb: self.info.size_mb,
+                                    modified_secs: 0,
+                                },
+                            );
+                        }
+                    }
+                    if list.is_empty() {
+                        list = self.library.iter().take(50).cloned().collect();
+                    }
+                    list
+                };
+                let count = drawer_items.len();
                 root.child(
                     div()
+                        .id("player-queue-drawer")
                         .absolute()
                         .top(px(52.0))
                         .left(px(16.0))
                         .bottom(px(110.0))
-                        .w(px(280.0))
+                        .w(px(300.0))
                         .rounded_xl()
-                        .bg(rgba(0x111420dd))
+                        .bg(rgba(0x111420ee))
                         .border_1()
                         .border_color(rgba(0xffffff22))
                         .p_3()
                         .flex()
                         .flex_col()
                         .gap_2()
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                        }))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                        }))
                         .child(
                             div()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xcbd5e1))
-                                .child("Cola de reproduccion"),
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(0xf1f5f9))
+                                        .child(format!("Cola ({count})")),
+                                )
+                                .child(
+                                    div()
+                                        .id("qd-close")
+                                        .cursor_pointer()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .hover(|h| h.bg(rgba(0xffffff1a)))
+                                        .text_xs()
+                                        .text_color(rgb(0x94a3b8))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.show_queue_drawer = false;
+                                            cx.notify();
+                                        }))
+                                        .child("Cerrar"),
+                                ),
                         )
                         .child(
                             div()
@@ -3113,7 +3190,7 @@ impl RustyPlayApp {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .children(drawer_list.iter().take(40).enumerate().map(|(i, m)| {
+                                .children(drawer_items.into_iter().enumerate().map(|(i, m)| {
                                     let p = m.path.clone();
                                     let active = self.current_path.as_ref() == Some(&p);
                                     div()
@@ -3124,13 +3201,23 @@ impl RustyPlayApp {
                                         .rounded_md()
                                         .bg(rgba(if active { 0xa5b4fc33 } else { 0x00000000 }))
                                         .hover(|h| h.bg(rgba(0xffffff18)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
                                         .text_xs()
-                                        .text_color(rgb(0xe2e8f0))
+                                        .text_color(rgb(if active { 0xffffff } else { 0xe2e8f0 }))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.open_media(p.clone(), true);
                                             cx.notify();
                                         }))
-                                        .child(truncate_name(&m.name, 34))
+                                        .child(truncate_name(&m.name, 28))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(rgb(0x94a3b8))
+                                                .child(if m.is_audio { "Audio" } else { "Video" }),
+                                        )
                                 })),
                         ),
                 )
@@ -3343,7 +3430,13 @@ fn format_time(secs: f64) -> String {
 }
 
 fn main() {
-    let initial_file = std::env::args().nth(1).map(PathBuf::from);
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--uninstall") {
+        let _ = unregister_windows_file_associations();
+        return;
+    }
+
+    let initial_file = args.get(1).map(PathBuf::from);
     let config = PlayerConfig::load();
 
     Application::with_platform(gpui_platform::current_platform(false))

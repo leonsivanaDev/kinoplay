@@ -66,9 +66,36 @@ impl Default for PlayerConfig {
     }
 }
 
+pub fn app_data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("APPDATA") {
+        return PathBuf::from(dir).join("KinoPlay");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".config").join("kinoplay");
+    }
+    PathBuf::from("KinoPlay")
+}
+
+pub fn app_cache_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(dir).join("KinoPlay");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".cache").join("kinoplay");
+    }
+    app_data_dir()
+}
+
+pub fn snapshots_dir() -> PathBuf {
+    if let Some(profile) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        return PathBuf::from(profile).join("Pictures").join("KinoPlay");
+    }
+    app_cache_dir().join("snapshots")
+}
+
 impl PlayerConfig {
     pub fn config_path() -> PathBuf {
-        PathBuf::from(r"d:\VIDEOS\rustyplay\config.json")
+        app_data_dir().join("config.json")
     }
 
     pub fn load() -> Self {
@@ -167,7 +194,7 @@ pub struct Playlist {
 
 #[allow(dead_code)]
 pub fn playlists_path() -> PathBuf {
-    PathBuf::from(r"d:\VIDEOS\rustyplay\playlists.json")
+    app_data_dir().join("playlists.json")
 }
 
 #[allow(dead_code)]
@@ -191,7 +218,7 @@ pub fn save_playlists(lists: &[Playlist]) -> Result<()> {
 }
 
 pub fn library_cache_path() -> PathBuf {
-    PathBuf::from(r"d:\VIDEOS\rustyplay\library_cache.json")
+    app_cache_dir().join("library_cache.json")
 }
 
 pub fn load_library_cache() -> Vec<MediaEntry> {
@@ -311,7 +338,7 @@ pub fn probe_media(path: &Path) -> Result<MediaInfo> {
 }
 
 pub fn thumb_cache_dir() -> PathBuf {
-    PathBuf::from(r"d:\VIDEOS\rustyplay\cache")
+    app_cache_dir().join("thumbnails")
 }
 
 pub fn thumb_cache_path(video_path: &Path) -> PathBuf {
@@ -375,10 +402,7 @@ const AUDIO_EXTENSIONS: &[&str] = &[
 ];
 
 pub fn register_windows_file_associations() -> Result<()> {
-    let exe = std::env::current_exe()
-        .ok()
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| PathBuf::from(r"d:\VIDEOS\rustyplay\target\release\kinoplay.exe"));
+    let exe = std::env::current_exe()?;
     let exe_str = exe.to_string_lossy().to_string();
     let cmd_val = format!("\"{exe_str}\" \"%1\"");
     let icon_val = format!("{exe_str},0");
@@ -575,6 +599,74 @@ pub fn register_windows_file_associations() -> Result<()> {
     Ok(())
 }
 
+pub fn unregister_windows_file_associations() -> Result<()> {
+    let run_reg_ignore = |args: &[&str]| {
+        let mut cmd = Command::new("reg");
+        cmd.args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.status();
+    };
+
+    run_reg_ignore(&["delete", r"HKCU\Software\Classes\KinoPlay.Media", "/f"]);
+    run_reg_ignore(&[
+        "delete",
+        r"HKCU\Software\Classes\Applications\kinoplay.exe",
+        "/f",
+    ]);
+    run_reg_ignore(&["delete", r"HKCU\Software\KinoPlay", "/f"]);
+    run_reg_ignore(&[
+        "delete",
+        r"HKCU\Software\RegisteredApplications",
+        "/v",
+        "KinoPlay",
+        "/f",
+    ]);
+    run_reg_ignore(&[
+        "delete",
+        r"HKCU\Software\Classes\SystemFileAssociations\video\OpenWithList\kinoplay.exe",
+        "/f",
+    ]);
+    run_reg_ignore(&[
+        "delete",
+        r"HKCU\Software\Classes\SystemFileAssociations\audio\OpenWithList\kinoplay.exe",
+        "/f",
+    ]);
+
+    for ext in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS.iter()) {
+        let dotted = format!(".{ext}");
+        let open_with_progids = format!(r"HKCU\Software\Classes\{dotted}\OpenWithProgids");
+        let open_with_list = format!(r"HKCU\Software\Classes\{dotted}\OpenWithList\kinoplay.exe");
+        run_reg_ignore(&["delete", &open_with_progids, "/v", "KinoPlay.Media", "/f"]);
+        run_reg_ignore(&["delete", &open_with_list, "/f"]);
+    }
+
+    let mut ie4 = Command::new("ie4uinit.exe");
+    ie4.arg("-show")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    ie4.creation_flags(CREATE_NO_WINDOW);
+    let _ = ie4.status();
+
+    let mut ps = Command::new("powershell");
+    ps.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Add-Type -Namespace Win32 -Name Shell -MemberDefinition '[DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);'; [Win32.Shell]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)",
+    ])
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    ps.creation_flags(CREATE_NO_WINDOW);
+    let _ = ps.status();
+
+    Ok(())
+}
+
 fn is_skipped_dir(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
@@ -597,15 +689,12 @@ fn is_skipped_dir(path: &Path) -> bool {
 
 fn default_media_roots(config: &PlayerConfig) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
+    if let Some(profile) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         let base = PathBuf::from(profile);
         roots.push(base.join("Music"));
         roots.push(base.join("Videos"));
         roots.push(base.join("Downloads"));
     }
-    roots.push(PathBuf::from(r"d:\VIDEOS"));
-    roots.push(PathBuf::from(r"d:\SHORTS\output"));
-    roots.push(PathBuf::from(r"d:\Tok Tok\output"));
     for folder in &config.folders {
         let trimmed = folder.trim();
         if !trimmed.is_empty() {
@@ -721,7 +810,6 @@ pub struct SharedPlayerState {
     pub ended: AtomicBool,
     pub frame_dirty: AtomicBool,
     pub frame: Mutex<Option<Arc<RenderImage>>>,
-    pub last_rgba: Mutex<Option<(u32, u32, Vec<u8>)>>,
     pub position_ms: AtomicU64,
     pub active_pids: Mutex<Vec<u32>>,
 }
@@ -730,7 +818,7 @@ pub struct MediaEngine {
     pub shared: Arc<SharedPlayerState>,
     _audio_stream: Option<OutputStream>,
     audio_handle: Option<OutputStreamHandle>,
-    sink: Arc<Mutex<Option<Sink>>>,
+    sink: Arc<Mutex<Option<Arc<Sink>>>>,
 }
 
 impl MediaEngine {
@@ -746,7 +834,6 @@ impl MediaEngine {
                 ended: AtomicBool::new(false),
                 frame_dirty: AtomicBool::new(false),
                 frame: Mutex::new(None),
-                last_rgba: Mutex::new(None),
                 position_ms: AtomicU64::new(0),
                 active_pids: Mutex::new(Vec::new()),
             }),
@@ -765,7 +852,10 @@ impl MediaEngine {
                 s.stop();
             }
         }
-        kill_active_pids(&self.shared.active_pids);
+        if let Ok(mut f) = self.shared.frame.lock() {
+            *f = None;
+        }
+        kill_active_pids_async(&self.shared.active_pids);
     }
 
     pub fn set_paused(&self, paused: bool) {
@@ -798,7 +888,7 @@ impl MediaEngine {
         volume: f32,
     ) {
         let gen = self.shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        kill_active_pids(&self.shared.active_pids);
+        kill_active_pids_async(&self.shared.active_pids);
         self.shared.playing.store(true, Ordering::SeqCst);
         self.shared.ended.store(false, Ordering::SeqCst);
         self.shared
@@ -813,7 +903,7 @@ impl MediaEngine {
                 if let Some(ref handle) = self.audio_handle {
                     if let Ok(new_sink) = Sink::try_new(handle) {
                         new_sink.set_volume(volume);
-                        *guard = Some(new_sink);
+                        *guard = Some(Arc::new(new_sink));
                     }
                 }
             }
@@ -897,9 +987,6 @@ impl MediaEngine {
                     next_frame_at = Instant::now() + frame_interval;
 
                     if let Some(rgba) = RgbaImage::from_raw(dec_w, dec_h, buf.clone()) {
-                        if let Ok(mut last) = shared_v.last_rgba.lock() {
-                            *last = Some((dec_w, dec_h, buf.clone()));
-                        }
                         let render_img = Arc::new(RenderImage::new(vec![Frame::new(rgba)]));
                         if let Ok(mut f) = shared_v.frame.lock() {
                             *f = Some(render_img);
@@ -968,16 +1055,18 @@ impl MediaEngine {
                     for chunk in raw[..sample_count * 2].chunks_exact(2) {
                         samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
                     }
-                    if let Ok(guard) = sink_a.lock() {
-                        if let Some(s) = guard.as_ref() {
-                            while s.len() > 8 && shared_a.generation.load(Ordering::SeqCst) == gen {
-                                thread::sleep(Duration::from_millis(30));
-                            }
-                            if shared_a.generation.load(Ordering::SeqCst) != gen {
-                                break;
-                            }
-                            s.append(SamplesBuffer::new(2, 48000, samples));
+                    let active_sink = sink_a
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.as_ref().map(Arc::clone));
+                    if let Some(s) = active_sink {
+                        while s.len() > 8 && shared_a.generation.load(Ordering::SeqCst) == gen {
+                            thread::sleep(Duration::from_millis(15));
                         }
+                        if shared_a.generation.load(Ordering::SeqCst) != gen {
+                            break;
+                        }
+                        s.append(SamplesBuffer::new(2, 48000, samples));
                     }
                 }
                 let _ = child.kill();
@@ -990,13 +1079,23 @@ impl MediaEngine {
     pub fn save_snapshot(&self, out_dir: &Path) -> Result<PathBuf> {
         let guard = self
             .shared
-            .last_rgba
+            .frame
             .lock()
             .map_err(|_| anyhow!("Error de lock en frame"))?;
-        let (w, h, bytes) = guard
+        let frame = guard
             .as_ref()
             .ok_or_else(|| anyhow!("No hay frame activo para capturar"))?;
-        let img = RgbaImage::from_raw(*w, *h, bytes.clone())
+        let sz = frame.size(0);
+        let w = sz.width.0 as u32;
+        let h = sz.height.0 as u32;
+        let raw = frame
+            .as_bytes(0)
+            .ok_or_else(|| anyhow!("No hay bytes en el frame"))?;
+        let mut rgba_bytes = raw.to_vec();
+        for px in rgba_bytes.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        let img = RgbaImage::from_raw(w, h, rgba_bytes)
             .ok_or_else(|| anyhow!("Buffer de imagen invalido"))?;
         fs::create_dir_all(out_dir)?;
         let ts = std::time::SystemTime::now()
@@ -1029,21 +1128,26 @@ fn unregister_pid(pids: &Mutex<Vec<u32>>, pid: u32) {
     }
 }
 
-fn kill_active_pids(pids: &Mutex<Vec<u32>>) {
+fn kill_active_pids_async(pids: &Mutex<Vec<u32>>) {
     let to_kill: Vec<u32> = if let Ok(mut guard) = pids.lock() {
         std::mem::take(&mut *guard)
     } else {
         return;
     };
-    for pid in to_kill {
-        let mut cmd = Command::new("taskkill");
-        cmd.args(["/F", "/T", "/PID", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let _ = cmd.status();
+    if to_kill.is_empty() {
+        return;
     }
+    thread::spawn(move || {
+        for pid in to_kill {
+            let mut cmd = Command::new("taskkill");
+            cmd.args(["/F", "/T", "/PID", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd.status();
+        }
+    });
 }
 
 fn compute_decode_size(w: u32, h: u32, max_w: u32) -> (u32, u32) {
