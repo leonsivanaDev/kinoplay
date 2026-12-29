@@ -105,6 +105,8 @@ pub(crate) struct KinoPlayApp {
     pub(crate) thumb_rx: Receiver<(PathBuf, PathBuf)>,
     pub(crate) last_mouse_move: Instant,
     pub(crate) controls_visible: bool,
+    pub(crate) show_support_dialog: bool,
+    pub(crate) support_copied: bool,
 }
 
 impl KinoPlayApp {
@@ -198,6 +200,8 @@ impl KinoPlayApp {
             thumb_rx,
             last_mouse_move: Instant::now(),
             controls_visible: true,
+            show_support_dialog: false,
+            support_copied: false,
         };
 
         if initial_files.len() > 1 {
@@ -885,6 +889,8 @@ impl Render for KinoPlayApp {
                 if this.search_focused || this.playlist_input_focused || this.pl_focus_field > 0 {
                     match key {
                         "escape" => {
+                            this.show_support_dialog = false;
+                            this.support_copied = false;
                             this.search_focused = false;
                             this.playlist_input_focused = false;
                             this.pl_focus_field = 0;

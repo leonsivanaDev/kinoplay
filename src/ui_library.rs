@@ -206,6 +206,58 @@ impl KinoPlayApp {
                                         ),
                                 )
                             })
+                            .child(
+                                div()
+                                    .id("nav-support")
+                                    .cursor_pointer()
+                                    .h(px(36.0))
+                                    .px_3()
+                                    .rounded_lg()
+                                    .bg(if self.show_support_dialog {
+                                        th.accent_soft
+                                    } else {
+                                        rgba(0x00000000)
+                                    })
+                                    .hover(|h| h.bg(th.pill_bg))
+                                    .flex()
+                                    .items_center()
+                                    .when(!expanded, |d| d.justify_center())
+                                    .gap_3()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_support_dialog = true;
+                                        this.support_copied = false;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        svg()
+                                            .path("icons/support.svg")
+                                            .size(px(16.0))
+                                            .text_color(if self.show_support_dialog {
+                                                th.accent
+                                            } else {
+                                                th.text_secondary
+                                            }),
+                                    )
+                                    .when(expanded, |d| {
+                                        d.child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(if self.show_support_dialog {
+                                                    th.accent
+                                                } else {
+                                                    th.text_secondary
+                                                })
+                                                .child(tr(
+                                                    lang,
+                                                    "Apoyar",
+                                                    "Support",
+                                                    "Soutenir",
+                                                    "Apoiar",
+                                                )),
+                                        )
+                                    }),
+                            )
                             .child(self.sidebar_nav_item(
                                 "nav-settings",
                                 tr(lang, "Ajustes", "Settings", "Paramètres", "Ajustes"),
@@ -551,6 +603,240 @@ impl KinoPlayApp {
                         ),
                 )
             })
+            .when(self.show_support_dialog, |root| {
+                root.child(self.render_support_dialog(th, cx))
+            })
+    }
+
+    fn render_support_dialog(
+        &self,
+        th: crate::theme::ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let lang = &self.config.language;
+        let copied = self.support_copied;
+        let kofi_url = "https://ko-fi.com/leonsivana";
+
+        div()
+            .id("support-modal-backdrop")
+            .occlude()
+            .absolute()
+            .inset_0()
+            .bg(rgba(0x00000077))
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_support_dialog = false;
+                this.support_copied = false;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("support-modal-card")
+                    .w(px(440.0))
+                    .p_6()
+                    .rounded_2xl()
+                    .bg(th.overlay_glass)
+                    .border_1()
+                    .border_color(th.border)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .size(px(38.0))
+                                            .rounded_full()
+                                            .bg(th.accent_soft)
+                                            .border_1()
+                                            .border_color(th.accent_soft_border)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                svg()
+                                                    .path("icons/support.svg")
+                                                    .size(px(18.0))
+                                                    .text_color(th.accent),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(th.text_primary)
+                                            .child(tr(
+                                                lang,
+                                                "Apoya a KinoPlay",
+                                                "Support KinoPlay",
+                                                "Soutenir KinoPlay",
+                                                "Apoie o KinoPlay",
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("support-modal-close-x")
+                                    .cursor_pointer()
+                                    .size(px(28.0))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(|h| h.bg(th.pill_bg))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_support_dialog = false;
+                                        this.support_copied = false;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        svg()
+                                            .path("icons/close.svg")
+                                            .size(px(12.0))
+                                            .text_color(th.text_muted),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(th.text_secondary)
+                            .child(tr(
+                                lang,
+                                "Si deseas apoyarme para seguir desarrollando y mejorando KinoPlay, puedes hacerlo por Ko-fi con todo lo que puedas. Cada aporte ayuda muchísimo.",
+                                "If you would like to support me in continuing to build and improve KinoPlay, you can donate via Ko-fi with whatever you can. Every contribution helps a lot.",
+                                "Si vous souhaitez me soutenir pour continuer à développer KinoPlay, vous pouvez faire un don via Ko-fi selon vos moyens. Chaque soutien compte beaucoup.",
+                                "Se desejar me apoiar para continuar desenvolvendo o KinoPlay, você pode contribuir pelo Ko-fi com o que puder. Cada apoio ajuda muito.",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .px_3()
+                            .py_2p5()
+                            .rounded_xl()
+                            .bg(th.bg_card_subtle)
+                            .border_1()
+                            .border_color(th.border)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(th.accent)
+                                    .child(kofi_url),
+                            )
+                            .child(
+                                div()
+                                    .id("support-copy-link")
+                                    .cursor_pointer()
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(if copied { th.accent_soft } else { th.pill_bg })
+                                    .border_1()
+                                    .border_color(if copied { th.accent } else { th.border })
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if copied { th.accent } else { th.text_primary })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            kofi_url.to_string(),
+                                        ));
+                                        this.support_copied = true;
+                                        cx.notify();
+                                    }))
+                                    .child(if copied {
+                                        tr(lang, "Copiado", "Copied", "Copié", "Copiado")
+                                    } else {
+                                        tr(lang, "Copiar", "Copy", "Copier", "Copiar")
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .pt_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("support-modal-cancel")
+                                    .cursor_pointer()
+                                    .px_4()
+                                    .py_2()
+                                    .rounded_full()
+                                    .bg(th.pill_bg)
+                                    .border_1()
+                                    .border_color(th.border)
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(th.text_secondary)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_support_dialog = false;
+                                        this.support_copied = false;
+                                        cx.notify();
+                                    }))
+                                    .child(tr(lang, "Cerrar", "Close", "Fermer", "Fechar")),
+                            )
+                            .child(
+                                div()
+                                    .id("support-open-kofi")
+                                    .cursor_pointer()
+                                    .px_4()
+                                    .py_2()
+                                    .rounded_full()
+                                    .bg(th.accent)
+                                    .hover(|h| h.bg(th.accent_hover))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xffffff))
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .on_click(cx.listener(move |_, _, _, _| {
+                                        #[cfg(windows)]
+                                        {
+                                            use std::os::windows::process::CommandExt;
+                                            let _ = std::process::Command::new("cmd")
+                                                .args(["/C", "start", "", kofi_url])
+                                                .creation_flags(0x08000000)
+                                                .spawn();
+                                        }
+                                    }))
+                                    .child(
+                                        svg()
+                                            .path("icons/support.svg")
+                                            .size(px(13.0))
+                                            .text_color(rgb(0xffffff)),
+                                    )
+                                    .child(tr(
+                                        lang,
+                                        "Apoyar en Ko-fi",
+                                        "Support on Ko-fi",
+                                        "Soutenir sur Ko-fi",
+                                        "Apoiar no Ko-fi",
+                                    )),
+                            ),
+                    ),
+            )
     }
 
     fn sidebar_nav_item(

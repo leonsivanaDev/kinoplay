@@ -1,18 +1,18 @@
 {
   "id": "kinoplay",
   "name": "KinoPlay",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "description": "Native Rust + GPUI ultra-fast video and audio player with Blurred glass UI. Requires ffmpeg and ffprobe in PATH.",
   "author": "leonsivanaDev",
   "platforms": ["windows"],
   "repository": "https://github.com/leonsivanaDev/kinoplay",
   "homepage": "https://github.com/leonsivanaDev/kinoplay",
-  "release_url": "https://github.com/leonsivanaDev/kinoplay/releases/tag/v0.2.0",
-  "download_url": "https://github.com/leonsivanaDev/kinoplay/releases/download/v0.2.0/kinoplay-0.2.0-x64.zip",
+  "release_url": "https://github.com/leonsivanaDev/kinoplay/releases/tag/v0.3.0",
+  "download_url": "https://github.com/leonsivanaDev/kinoplay/releases/download/v0.3.0/kinoplay-0.3.0-x64.zip",
   "executable": "kinoplay.exe",
   "uninstall": "--uninstall",
-  "icon": "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.2.0/assets/app_icon.png",
+  "icon": "https://raw.githubusercontent.com/leonsivanaDev/kinoplay/v0.3.0/assets/app_icon.png",
   "open_with": {
     "args": ["{file}"],
     "extensions": [
