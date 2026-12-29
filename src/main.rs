@@ -1,7 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod i18n;
+mod launch;
 mod player;
+
+use i18n::text as tr;
 
 use assets::PlayerAssets;
 use gpui::{
@@ -84,7 +88,8 @@ impl RustyPlayApp {
             let mut assoc_now = false;
             if !cfg_bg.associations_registered && register_windows_file_associations().is_ok() {
                 cfg_bg.associations_registered = true;
-                let _ = cfg_bg.save();
+                // Persist on the UI thread, with the current configuration.
+                // Saving this snapshot could overwrite a changed language preference.
                 assoc_now = true;
             }
             let mut lib = scan_media_library_with_config(&cfg_bg);
@@ -98,9 +103,9 @@ impl RustyPlayApp {
         }
 
         let initial_status = if cached.is_empty() {
-            "Cargando biblioteca...".into()
+            tr("Cargando biblioteca...", "라이브러리 불러오는 중...").into()
         } else {
-            format!("Biblioteca lista: {} elementos", cached.len())
+            crate::localized_format!("Biblioteca lista: {} elementos", "라이브러리 준비 완료: 항목 {}개", cached.len())
         };
 
         let mut app = Self {
@@ -151,13 +156,14 @@ impl RustyPlayApp {
                     while let Ok((mut scanned, assoc_now)) = app.scan_rx.try_recv() {
                         if assoc_now {
                             app.config.associations_registered = true;
+                            let _ = app.config.save();
                         }
                         sort_media_entries(&mut scanned, &app.config.sort_mode);
                         save_library_cache(&scanned);
                         let (tx, rx) = channel();
                         Self::spawn_thumb_loader(&scanned, tx);
                         app.thumb_rx = rx;
-                        app.status_text = format!("Biblioteca lista: {} elementos", scanned.len());
+                        app.status_text = crate::localized_format!("Biblioteca lista: {} elementos", "라이브러리 준비 완료: 항목 {}개", scanned.len());
                         app.library = scanned;
                         app.is_scanning = false;
                         dirty = true;
@@ -228,7 +234,7 @@ impl RustyPlayApp {
         let cfg_bg = self.config.clone();
         self.scan_rx = scan_rx;
         self.is_scanning = true;
-        self.status_text = "Escaneando biblioteca...".into();
+        self.status_text = tr("Escaneando biblioteca...", "라이브러리 검색 중...").into();
         thread::spawn(move || {
             let mut lib = scan_media_library_with_config(&cfg_bg);
             sort_media_entries(&mut lib, &cfg_bg.sort_mode);
@@ -277,7 +283,7 @@ impl RustyPlayApp {
 
     fn open_media(&mut self, path: PathBuf, enter_player: bool) {
         if !path.exists() {
-            self.status_text = format!("No encontrado: {}", path.display());
+            self.status_text = crate::localized_format!("No encontrado: {}", "찾을 수 없음: {}", path.display());
             return;
         }
         if !self.library.iter().any(|m| m.path == path) {
@@ -307,11 +313,11 @@ impl RustyPlayApp {
                 self.status_text = path
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or("Reproduciendo")
+                    .unwrap_or(tr("Reproduciendo", "재생 중"))
                     .to_string();
             }
             Err(e) => {
-                self.status_text = format!("Error al abrir: {e}");
+                self.status_text = crate::localized_format!("Error al abrir: {e}", "열기 오류: {e}");
             }
         }
     }
@@ -323,7 +329,7 @@ impl RustyPlayApp {
         self.mode = ViewMode::Library;
         self.show_properties = false;
         self.show_queue_drawer = false;
-        self.status_text = "Reproduccion detenida".into();
+        self.status_text = tr("Reproduccion detenida", "재생 중지됨").into();
     }
 
     fn seek_to(&mut self, target_secs: f64) {
@@ -421,7 +427,7 @@ impl RustyPlayApp {
     fn open_file_dialog(&mut self) {
         if let Some(file) = rfd::FileDialog::new()
             .add_filter(
-                "Multimedia",
+                tr("Multimedia", "미디어"),
                 &[
                     "mp4", "mkv", "webm", "mov", "avi", "flv", "wmv", "ts", "m4v", "3gp", "mpg",
                     "mpeg", "vob", "ogv", "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma",
@@ -655,7 +661,7 @@ impl RustyPlayApp {
             .current_path
             .as_ref()
             .and_then(|p| p.file_name().and_then(|n| n.to_str()))
-            .unwrap_or("Sin reproduccion activa")
+            .unwrap_or(tr("Sin reproduccion activa", "재생 중인 미디어 없음"))
             .to_string();
 
         div()
@@ -1093,7 +1099,7 @@ impl RustyPlayApp {
             .current_path
             .as_ref()
             .and_then(|p| p.file_name().and_then(|n| n.to_str()))
-            .unwrap_or("Sin archivo")
+            .unwrap_or(tr("Sin archivo", "파일 없음"))
             .to_string();
         let full = self
             .current_path
@@ -1125,7 +1131,7 @@ impl RustyPlayApp {
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(0xf8fafc))
-                            .child("Propiedades del archivo"),
+                            .child(tr("Propiedades del archivo", "파일 속성")),
                     )
                     .child(
                         div()
@@ -1137,27 +1143,34 @@ impl RustyPlayApp {
                                 this.show_properties = false;
                                 cx.notify();
                             }))
-                            .child("Cerrar"),
+                            .child(tr("Cerrar", "닫기")),
                     ),
             )
-            .child(prop_row("Archivo", name))
+            .child(prop_row(tr("Archivo", "파일"), name))
             .child(prop_row(
-                "Resolucion",
+                tr("Resolucion", "해상도"),
                 format!("{} x {}", self.info.width, self.info.height),
             ))
-            .child(prop_row("Codec", self.info.codec.clone()))
+            .child(prop_row(
+                tr("Codec", "코덱"),
+                if self.info.codec == "AUDIO" {
+                    tr("AUDIO", "오디오").to_string()
+                } else {
+                    self.info.codec.clone()
+                },
+            ))
             .child(prop_row("FPS", format!("{:.2}", self.info.fps)))
-            .child(prop_row("Duracion", format_time(self.info.duration)))
-            .child(prop_row("Tamano", format!("{:.2} MB", self.info.size_mb)))
-            .child(prop_row("Ruta", full))
+            .child(prop_row(tr("Duracion", "재생 시간"), format_time(self.info.duration)))
+            .child(prop_row(tr("Tamano", "크기"), format!("{:.2} MB", self.info.size_mb)))
+            .child(prop_row(tr("Ruta", "경로"), full))
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let search_placeholder = if self.search_query.is_empty() {
             if self.search_focused {
-                "Escribe para buscar..."
+                tr("Escribe para buscar...", "검색어 입력...")
             } else {
-                "Buscar por nombre..."
+                tr("Buscar por nombre...", "이름으로 검색...")
             }
         } else {
             self.search_query.as_str()
@@ -1272,10 +1285,10 @@ impl RustyPlayApp {
                                     .size(px(12.0))
                                     .text_color(rgb(0x94a3b8)),
                             )
-                            .child(self.sort_pill("sort-dd", "Fecha ↓", "date_desc", cx))
-                            .child(self.sort_pill("sort-da", "Fecha ↑", "date_asc", cx))
-                            .child(self.sort_pill("sort-na", "Nombre", "name_asc", cx))
-                            .child(self.sort_pill("sort-sd", "Tamano", "size_desc", cx)),
+                            .child(self.sort_pill("sort-dd", tr("Fecha ↓", "날짜 ↓"), "date_desc", cx))
+                            .child(self.sort_pill("sort-da", tr("Fecha ↑", "날짜 ↑"), "date_asc", cx))
+                            .child(self.sort_pill("sort-na", tr("Nombre", "이름"), "name_asc", cx))
+                            .child(self.sort_pill("sort-sd", tr("Tamano", "크기"), "size_desc", cx)),
                     )
                     .child(
                         div()
@@ -1333,7 +1346,7 @@ impl RustyPlayApp {
                                     .size(px(12.0))
                                     .text_color(rgb(0xe0e7ff)),
                             )
-                            .child("Abrir"),
+                            .child(tr("Abrir", "열기")),
                     ),
             )
     }
@@ -1531,7 +1544,7 @@ impl RustyPlayApp {
                             .text_size(px(10.5))
                             .text_color(rgb(0x94a3b8))
                             .child(format!("{:.1} MB", item.size_mb))
-                            .child(if is_audio { "Audio" } else { "Video" }),
+                            .child(if is_audio { tr("Audio", "오디오") } else { tr("Video", "동영상") }),
                     ),
             )
     }
@@ -1551,7 +1564,7 @@ impl RustyPlayApp {
                         div()
                             .text_xs()
                             .text_color(rgb(0x94a3b8))
-                            .child(format!("{} elementos en cola", self.queue.len())),
+                            .child(crate::localized_format!("{} elementos en cola", "대기열에 {}개 항목", self.queue.len())),
                     )
                     .child(
                         div()
@@ -1573,7 +1586,7 @@ impl RustyPlayApp {
                                         this.queue = this.library.iter().take(40).cloned().collect();
                                         cx.notify();
                                     }))
-                                    .child("Cargar biblioteca"),
+                                    .child(tr("Cargar biblioteca", "라이브러리 불러오기")),
                             )
                             .child(
                                 div()
@@ -1590,7 +1603,7 @@ impl RustyPlayApp {
                                         this.queue.clear();
                                         cx.notify();
                                     }))
-                                    .child("Limpiar cola"),
+                                    .child(tr("Limpiar cola", "재생 대기열 비우기")),
                             ),
                     ),
             )
@@ -1606,7 +1619,7 @@ impl RustyPlayApp {
                     .justify_center()
                     .text_xs()
                     .text_color(rgb(0x94a3b8))
-                    .child("La cola esta vacia. Reproduce un archivo o carga la biblioteca.")
+                    .child(tr("La cola esta vacia. Reproduce un archivo o carga la biblioteca.", "재생 대기열이 비어 있습니다. 파일을 재생하거나 라이브러리를 불러오세요."))
                     .into_any_element()]
             } else {
                 self.queue
@@ -1780,14 +1793,14 @@ impl RustyPlayApp {
                             .text_base()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(0xf8fafc))
-                            .child("Playlists en desarrollo"),
+                            .child(tr("Playlists en desarrollo", "재생 목록 기능 개발 중")),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(0x94a3b8))
                             .text_center()
-                            .child("Esta seccion estara disponible proximamente para crear y organizar tus listas de reproduccion."),
+                            .child(tr("Esta seccion estara disponible proximamente para crear y organizar tus listas de reproduccion.", "곧 이곳에서 재생 목록을 만들고 관리할 수 있습니다.")),
                     )
                     .child(
                         div()
@@ -1809,7 +1822,7 @@ impl RustyPlayApp {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.support_thanked = true;
                                 this.show_support_dialog = true;
-                                this.status_text = "Gracias por apoyar KinoPlay!".into();
+                                this.status_text = tr("Gracias por apoyar KinoPlay!", "KinoPlay를 후원해 주셔서 감사합니다!").into();
                                 cx.notify();
                             }))
                             .child(
@@ -1818,7 +1831,7 @@ impl RustyPlayApp {
                                     .size(px(14.0))
                                     .text_color(rgb(0xe0e7ff)),
                             )
-                            .child("Support"),
+                            .child(tr("Support", "후원")),
                     )
                     .when(self.support_thanked, |d| {
                         d.child(
@@ -1829,7 +1842,7 @@ impl RustyPlayApp {
                                 .bg(rgba(0xa5b4fc1a))
                                 .text_size(px(11.0))
                                 .text_color(rgb(0xc7d2fe))
-                                .child("Gracias por tu apoyo al desarrollo de KinoPlay."),
+                                .child(tr("Gracias por tu apoyo al desarrollo de KinoPlay.", "KinoPlay 개발을 지원해 주셔서 감사합니다.")),
                         )
                     }),
             )
@@ -1837,16 +1850,25 @@ impl RustyPlayApp {
 
     fn render_settings_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let bg_options = [
-            ("blurred", "Blurred"),
-            ("transparent", "Transparent"),
-            ("mica", "Mica"),
-            ("opaque", "Solido"),
+            ("blurred", tr("Blurred", "흐림")),
+            ("transparent", tr("Transparent", "투명")),
+            ("mica", tr("Mica", "미카")),
+            ("opaque", tr("Solido", "단색")),
         ];
+        let language_options = if i18n::following_host() {
+            Vec::new()
+        } else {
+            vec![
+                ("system", tr("Sistema", "시스템")),
+                ("es", "Español"),
+                ("ko", "한국어"),
+            ]
+        };
         let opacity_presets: [u8; 5] = [25, 45, 65, 85, 100];
         let grid_options = [
-            ("compact", "Compacto"),
-            ("medium", "Medio"),
-            ("large", "Grande"),
+            ("compact", tr("Compacto", "작게")),
+            ("medium", tr("Medio", "보통")),
+            ("large", tr("Grande", "크게")),
         ];
 
         div()
@@ -1869,7 +1891,69 @@ impl RustyPlayApp {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0xf8fafc))
-                            .child("Apariencia y Cristal"),
+                            .child(tr("Apariencia y Cristal", "모양 및 유리 효과")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0xcbd5e1))
+                                    .child(tr("Idioma", "언어")),
+                            )
+                            .child(div().flex().items_center().gap_1p5().children(
+                                language_options.into_iter().map(|(val, label)| {
+                                    let active = self.config.language == val;
+                                    div()
+                                        .id(SharedString::from(format!("set-language-{val}")))
+                                        .cursor_pointer()
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgba(if active { 0xa5b4fc38 } else { 0xffffff10 }))
+                                        .border_1()
+                                        .border_color(rgba(if active {
+                                            0xa5b4fc88
+                                        } else {
+                                            0xffffff14
+                                        }))
+                                        .text_xs()
+                                        .text_color(rgb(if active { 0xffffff } else { 0xcbd5e1 }))
+                                        .hover(|h| h.bg(rgba(0xffffff1e)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let previous = this.config.language.clone();
+                                            this.config.language = val.to_string();
+                                            if let Err(e) = this.config.save() {
+                                                this.config.language = previous;
+                                                this.status_text = crate::localized_format!(
+                                                    "Error guardando el idioma: {e}",
+                                                    "언어 저장 오류: {e}"
+                                                );
+                                            } else {
+                                                this.status_text = tr(
+                                                    "Reinicia KinoPlay para aplicar el idioma.",
+                                                    "언어를 적용하려면 KinoPlay를 다시 시작하세요.",
+                                                )
+                                                .into();
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(label)
+                                }),
+                            ))
+                            .child(div().text_xs().text_color(rgb(0x94a3b8)).child(
+                                if i18n::following_host() {
+                                    tr(
+                                        "El idioma sigue a RustyFiles. Reinicia KinoPlay después de cambiarlo.",
+                                        "언어는 RustyFiles 설정을 따릅니다. 변경 후 KinoPlay를 다시 시작하세요.",
+                                    )
+                                } else {
+                                    tr("El cambio se aplica al reiniciar.", "다시 시작하면 변경 사항이 적용됩니다.")
+                                },
+                            )),
                     )
                     .child(
                         div()
@@ -1881,7 +1965,7 @@ impl RustyPlayApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(0xcbd5e1))
-                                    .child("Estilo de fondo"),
+                                    .child(tr("Estilo de fondo", "배경 스타일")),
                             )
                             .child(div().flex().items_center().gap_1p5().children(
                                 bg_options.into_iter().map(|(val, label)| {
@@ -1918,8 +2002,7 @@ impl RustyPlayApp {
                             .justify_between()
                             .gap_3()
                             .child(
-                                div().text_xs().text_color(rgb(0xcbd5e1)).child(format!(
-                                    "Opacidad del cristal ({}%)",
+                                div().text_xs().text_color(rgb(0xcbd5e1)).child(crate::localized_format!("Opacidad del cristal ({}%)", "유리 불투명도({}%)",
                                     self.config.glass_opacity
                                 )),
                             )
@@ -1995,7 +2078,7 @@ impl RustyPlayApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(0xcbd5e1))
-                                    .child("Barra lateral"),
+                                    .child(tr("Barra lateral", "사이드바")),
                             )
                             .child(
                                 div()
@@ -2020,7 +2103,7 @@ impl RustyPlayApp {
                                                 let _ = this.config.save();
                                                 cx.notify();
                                             }))
-                                            .child("Expandida"),
+                                            .child(tr("Expandida", "펼침")),
                                     )
                                     .child(
                                         div()
@@ -2040,7 +2123,7 @@ impl RustyPlayApp {
                                                 let _ = this.config.save();
                                                 cx.notify();
                                             }))
-                                            .child("Compacta (iconos)"),
+                                            .child(tr("Compacta (iconos)", "접힘(아이콘)")),
                                     ),
                             ),
                     )
@@ -2054,7 +2137,7 @@ impl RustyPlayApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(0xcbd5e1))
-                                    .child("Tamano de tarjetas"),
+                                    .child(tr("Tamano de tarjetas", "카드 크기")),
                             )
                             .child(div().flex().items_center().gap_1p5().children(
                                 grid_options.into_iter().map(|(val, label)| {
@@ -2085,7 +2168,7 @@ impl RustyPlayApp {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(0xcbd5e1))
-                                    .child("Color solido"),
+                                    .child(tr("Color solido", "단색")),
                             )
                             .child(
                                 div()
@@ -2174,7 +2257,7 @@ impl RustyPlayApp {
                                                 }
                                                 cx.notify();
                                             }))
-                                            .child("Aplicar"),
+                                            .child(tr("Aplicar", "적용")),
                                     ),
                             ),
                     ),
@@ -2199,7 +2282,7 @@ impl RustyPlayApp {
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(0xf8fafc))
-                                    .child("Carpetas de biblioteca"),
+                                    .child(tr("Carpetas de biblioteca", "라이브러리 폴더")),
                             )
                             .child(
                                 div()
@@ -2241,7 +2324,7 @@ impl RustyPlayApp {
                                                     .size(px(12.0))
                                                     .text_color(rgb(0xe0e7ff)),
                                             )
-                                            .child("Agregar carpeta"),
+                                            .child(tr("Agregar carpeta", "폴더 추가")),
                                     )
                                     .child(
                                         div()
@@ -2267,7 +2350,7 @@ impl RustyPlayApp {
                                                     .size(px(12.0))
                                                     .text_color(rgb(0xe2e8f0)),
                                             )
-                                            .child("Reescanear"),
+                                            .child(tr("Reescanear", "다시 검색")),
                                     ),
                             ),
                     )
@@ -2275,13 +2358,13 @@ impl RustyPlayApp {
                         div()
                             .text_size(px(11.0))
                             .text_color(rgb(0x94a3b8))
-                            .child("Carpetas del sistema incluidas: Musica, Videos, Descargas"),
+                            .child(tr("Carpetas del sistema incluidas: Musica, Videos, Descargas", "포함된 시스템 폴더: 음악, 동영상, 다운로드")),
                     )
                     .children(if self.config.folders.is_empty() {
                         vec![div()
                             .text_xs()
                             .text_color(rgb(0x64748b))
-                            .child("No hay carpetas personalizadas agregadas.")
+                            .child(tr("No hay carpetas personalizadas agregadas.", "추가한 사용자 지정 폴더가 없습니다."))
                             .into_any_element()]
                     } else {
                         self.config
@@ -2354,13 +2437,13 @@ impl RustyPlayApp {
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(0xf8fafc))
-                                    .child("Integracion con Windows / RustyFiles y Cache"),
+                                    .child(tr("Integracion con Windows / RustyFiles y Cache", "Windows / RustyFiles 연동 및 캐시")),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(0x94a3b8))
-                                    .child("Motor FFmpeg BGRA + Rodio Audio · Configuracion en config.json"),
+                                    .child(tr("Motor FFmpeg BGRA + Rodio Audio · Configuracion en config.json", "FFmpeg BGRA + Rodio 오디오 엔진 · config.json 설정")),
                             ),
                     )
                     .child(
@@ -2385,16 +2468,16 @@ impl RustyPlayApp {
                                         match register_windows_file_associations() {
                                             Ok(()) => {
                                                 this.status_text =
-                                                    "Asociado con Windows / RustyFiles".into();
+                                                    tr("Asociado con Windows / RustyFiles", "Windows / RustyFiles 연결 완료").into();
                                             }
                                             Err(e) => {
                                                 this.status_text =
-                                                    format!("Error al asociar: {e}");
+                                                    crate::localized_format!("Error al asociar: {e}", "연결 오류: {e}");
                                             }
                                         }
                                         cx.notify();
                                     }))
-                                    .child("Asociar con RustyFiles / Windows"),
+                                    .child(tr("Asociar con RustyFiles / Windows", "RustyFiles / Windows에 연결")),
                             )
                             .child(
                                 div()
@@ -2421,13 +2504,12 @@ impl RustyPlayApp {
                                                 let (tx, rx) = channel();
                                                 Self::spawn_thumb_loader(&this.library, tx);
                                                 this.thumb_rx = rx;
-                                                this.status_text = format!(
-                                                    "Cache limpiado ({removed} miniaturas)"
+                                                this.status_text = crate::localized_format!("Cache limpiado ({removed} miniaturas)", "캐시 삭제 완료(미리 보기 {removed}개)"
                                                 );
                                             }
                                             Err(e) => {
                                                 this.status_text =
-                                                    format!("Error limpiando cache: {e}");
+                                                    crate::localized_format!("Error limpiando cache: {e}", "캐시 삭제 오류: {e}");
                                             }
                                         }
                                         cx.notify();
@@ -2438,7 +2520,7 @@ impl RustyPlayApp {
                                             .size(px(13.0))
                                             .text_color(rgb(0xfecaca)),
                                     )
-                                    .child("Limpiar cache"),
+                                    .child(tr("Limpiar cache", "캐시 지우기")),
                             ),
                     ),
             )
@@ -2457,15 +2539,15 @@ impl RustyPlayApp {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0xf8fafc))
-                            .child("Atajos de teclado"),
+                            .child(tr("Atajos de teclado", "키보드 단축키")),
                     )
-                    .child(prop_row("Espacio", "Reproducir / Pausar".into()))
-                    .child(prop_row("Izquierda / Derecha", "Retroceder / Avanzar 5s".into()))
-                    .child(prop_row("Arriba / Abajo", "Subir / Bajar volumen".into()))
-                    .child(prop_row("M", "Silenciar".into()))
-                    .child(prop_row("F", "Pantalla completa".into()))
-                    .child(prop_row("O", "Abrir archivo".into()))
-                    .child(prop_row("Esc", "Cerrar propiedades / Volver a biblioteca".into())),
+                    .child(prop_row(tr("Espacio", "스페이스바"), tr("Reproducir / Pausar", "재생 / 일시 정지").into()))
+                    .child(prop_row(tr("Izquierda / Derecha", "왼쪽 / 오른쪽"), tr("Retroceder / Avanzar 5s", "5초 뒤로 / 앞으로").into()))
+                    .child(prop_row(tr("Arriba / Abajo", "위 / 아래"), tr("Subir / Bajar volumen", "볼륨 높이기 / 낮추기").into()))
+                    .child(prop_row("M", tr("Silenciar", "음소거").into()))
+                    .child(prop_row("F", tr("Pantalla completa", "전체 화면").into()))
+                    .child(prop_row("O", tr("Abrir archivo", "파일 열기").into()))
+                    .child(prop_row("Esc", tr("Cerrar propiedades / Volver a biblioteca", "속성 닫기 / 라이브러리로 돌아가기").into())),
             )
     }
 
@@ -2486,9 +2568,9 @@ impl RustyPlayApp {
 
         if filtered.is_empty() {
             let empty_msg = if self.is_scanning && self.library.is_empty() {
-                "Cargando biblioteca..."
+                tr("Cargando biblioteca...", "라이브러리 불러오는 중...")
             } else {
-                "No se encontraron archivos multimedia con estos filtros."
+                tr("No se encontraron archivos multimedia con estos filtros.", "이 필터와 일치하는 미디어 파일이 없습니다.")
             };
             return vec![div()
                 .w_full()
@@ -2585,12 +2667,12 @@ impl RustyPlayApp {
         let avail_w = (viewport_w - sidebar_w - 54.0).max(240.0);
 
         let section_title = match self.section {
-            NavSection::Home => "Inicio",
-            NavSection::Music => "Musica",
-            NavSection::Videos => "Videos",
-            NavSection::Queue => "Cola de reproduccion",
-            NavSection::Playlists => "Playlists",
-            NavSection::Settings => "Configuracion",
+            NavSection::Home => tr("Inicio", "홈"),
+            NavSection::Music => tr("Musica", "음악"),
+            NavSection::Videos => tr("Videos", "동영상"),
+            NavSection::Queue => tr("Cola de reproduccion", "재생 대기열"),
+            NavSection::Playlists => tr("Playlists", "재생 목록"),
+            NavSection::Settings => tr("Configuracion", "설정"),
         };
 
         let show_toolbar = matches!(
@@ -2668,7 +2750,7 @@ impl RustyPlayApp {
                                             .gap_1()
                                             .child(self.nav_item(
                                                 "nav-home",
-                                                "Inicio",
+                                                tr("Inicio", "홈"),
                                                 "icons/home.svg",
                                                 NavSection::Home,
                                                 expanded,
@@ -2676,7 +2758,7 @@ impl RustyPlayApp {
                                             ))
                                             .child(self.nav_item(
                                                 "nav-music",
-                                                "Musica",
+                                                tr("Musica", "음악"),
                                                 "icons/music.svg",
                                                 NavSection::Music,
                                                 expanded,
@@ -2684,7 +2766,7 @@ impl RustyPlayApp {
                                             ))
                                             .child(self.nav_item(
                                                 "nav-videos",
-                                                "Videos",
+                                                tr("Videos", "동영상"),
                                                 "icons/video.svg",
                                                 NavSection::Videos,
                                                 expanded,
@@ -2692,7 +2774,7 @@ impl RustyPlayApp {
                                             ))
                                             .child(self.nav_item(
                                                 "nav-queue",
-                                                "Cola",
+                                                tr("Cola", "대기열"),
                                                 "icons/playlist.svg",
                                                 NavSection::Queue,
                                                 expanded,
@@ -2700,7 +2782,7 @@ impl RustyPlayApp {
                                             ))
                                             .child(self.nav_item(
                                                 "nav-playlists",
-                                                "Playlists",
+                                                tr("Playlists", "재생 목록"),
                                                 "icons/folder.svg",
                                                 NavSection::Playlists,
                                                 expanded,
@@ -2744,11 +2826,11 @@ impl RustyPlayApp {
                                                     .size(px(16.0))
                                                     .text_color(rgb(0xf472b6)),
                                             )
-                                            .when(expanded, |d| d.child("Apoyar")),
+                                            .when(expanded, |d| d.child(tr("Apoyar", "후원"))),
                                     )
                                     .child(self.nav_item(
                                         "nav-settings",
-                                        "Configuracion",
+                                        tr("Configuracion", "설정"),
                                         "icons/settings.svg",
                                         NavSection::Settings,
                                         expanded,
@@ -2855,7 +2937,7 @@ impl RustyPlayApp {
                                             .text_base()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(rgb(0xf8fafc))
-                                            .child("Apoyar a KinoPlay"),
+                                            .child(tr("Apoyar a KinoPlay", "KinoPlay 후원")),
                                     ),
                             )
                             .child(
@@ -2884,7 +2966,7 @@ impl RustyPlayApp {
                         div()
                             .text_xs()
                             .text_color(rgb(0xcbd5e1))
-                            .child("¿Deseas apoyar este proyecto? KinoPlay es 100% nativo en Rust, sin anuncios y hecho con pasion. Tu apoyo en Ko-fi ayuda a seguir mejorandolo."),
+                            .child(tr("¿Deseas apoyar este proyecto? KinoPlay es 100% nativo en Rust, sin anuncios y hecho con pasion. Tu apoyo en Ko-fi ayuda a seguir mejorandolo.", "이 프로젝트를 후원하시겠습니까? KinoPlay는 광고 없이 Rust로 직접 개발한 앱입니다. Ko-fi 후원은 지속적인 개발과 개선에 도움이 됩니다.")),
                     )
                     .child(
                         div()
@@ -2907,7 +2989,7 @@ impl RustyPlayApp {
                                         this.show_support_dialog = false;
                                         cx.notify();
                                     }))
-                                    .child("Cerrar"),
+                                    .child(tr("Cerrar", "닫기")),
                             )
                             .child(
                                 div()
@@ -2936,7 +3018,7 @@ impl RustyPlayApp {
                                                 .spawn();
                                         }
                                         this.support_thanked = true;
-                                        this.status_text = "Gracias por apoyar KinoPlay!".into();
+                                        this.status_text = tr("Gracias por apoyar KinoPlay!", "KinoPlay를 후원해 주셔서 감사합니다!").into();
                                         this.show_support_dialog = false;
                                         cx.notify();
                                     }))
@@ -2946,7 +3028,7 @@ impl RustyPlayApp {
                                             .size(px(14.0))
                                             .text_color(rgb(0xf472b6)),
                                     )
-                                    .child("Apoyar en Ko-fi (ko-fi.com/leonsivana)"),
+                                    .child(tr("Apoyar en Ko-fi (ko-fi.com/leonsivana)", "Ko-fi에서 후원하기 (ko-fi.com/leonsivana)")),
                             ),
                     ),
             )
@@ -3115,7 +3197,7 @@ impl RustyPlayApp {
                                     name: cur
                                         .file_name()
                                         .and_then(|n| n.to_str())
-                                        .unwrap_or("Actual")
+                                        .unwrap_or(tr("Actual", "현재"))
                                         .to_string(),
                                     is_audio: false,
                                     thumb_path: None,
@@ -3163,7 +3245,7 @@ impl RustyPlayApp {
                                         .text_xs()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(0xf1f5f9))
-                                        .child(format!("Cola ({count})")),
+                                        .child(crate::localized_format!("Cola ({count})", "대기열 ({count})")),
                                 )
                                 .child(
                                     div()
@@ -3179,7 +3261,7 @@ impl RustyPlayApp {
                                             this.show_queue_drawer = false;
                                             cx.notify();
                                         }))
-                                        .child("Cerrar"),
+                                        .child(tr("Cerrar", "닫기")),
                                 ),
                         )
                         .child(
@@ -3216,7 +3298,7 @@ impl RustyPlayApp {
                                             div()
                                                 .text_size(px(10.0))
                                                 .text_color(rgb(0x94a3b8))
-                                                .child(if m.is_audio { "Audio" } else { "Video" }),
+                                                .child(if m.is_audio { tr("Audio", "오디오") } else { tr("Video", "동영상") }),
                                         )
                                 })),
                         ),
@@ -3430,14 +3512,17 @@ fn format_time(secs: f64) -> String {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--uninstall") {
+    let args = launch::LaunchArgs::parse(std::env::args_os().skip(1));
+    if args.uninstall {
         let _ = unregister_windows_file_associations();
         return;
     }
 
-    let initial_file = args.get(1).map(PathBuf::from);
+    let look_path = std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from);
+    let host_language = launch::host_language(look_path.as_deref(), args.language.as_deref());
+    let initial_file = args.initial_file;
     let config = PlayerConfig::load();
+    i18n::initialize(&config.language, host_language.as_deref());
 
     Application::with_platform(gpui_platform::current_platform(false))
         .with_assets(PlayerAssets)
