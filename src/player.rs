@@ -30,10 +30,28 @@ pub struct MediaInfo {
     pub codec: String,
     pub has_audio: bool,
     pub size_mb: f64,
+    pub artist: String,
+    pub title: String,
 }
 
 fn default_solid_color() -> u32 {
     0x12151e
+}
+
+fn default_language() -> String {
+    "en".to_string()
+}
+
+fn default_theme_mode() -> String {
+    "system".to_string()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecentProgress {
+    pub path: String,
+    pub position_secs: f64,
+    pub duration_secs: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +67,66 @@ pub struct PlayerConfig {
     pub solid_color: u32,
     #[serde(default)]
     pub associations_registered: bool,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
+    #[serde(default)]
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub favorites: Vec<String>,
+    #[serde(default)]
+    pub bookmarks: Vec<String>,
+    #[serde(default)]
+    pub recent_progress: Vec<RecentProgress>,
+    #[serde(default = "default_win_w")]
+    pub window_w: f32,
+    #[serde(default = "default_win_h")]
+    pub window_h: f32,
+    #[serde(default)]
+    pub window_x: Option<f32>,
+    #[serde(default)]
+    pub window_y: Option<f32>,
+    #[serde(default)]
+    pub window_maximized: bool,
+    #[serde(default = "default_accent_color")]
+    pub accent_color: u32,
+    #[serde(default)]
+    pub bg_color: u32,
+    #[serde(default = "default_true")]
+    pub auto_scan_on_start: bool,
+    #[serde(default = "default_true")]
+    pub hw_accel: bool,
+    #[serde(default = "default_true")]
+    pub continuous_play: bool,
+    #[serde(default = "default_true")]
+    pub auto_hide_controls: bool,
+    #[serde(default = "default_language")]
+    pub default_sub_lang: String,
+    #[serde(default = "default_audio_mode")]
+    pub default_audio_mode: String,
+    #[serde(default = "default_true")]
+    pub follow_host_look: bool,
+}
+
+fn default_win_w() -> f32 {
+    1200.0
+}
+
+fn default_win_h() -> f32 {
+    760.0
+}
+
+fn default_accent_color() -> u32 {
+    0x8B2B0E
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_audio_mode() -> String {
+    "original".to_string()
 }
 
 impl Default for PlayerConfig {
@@ -58,10 +136,30 @@ impl Default for PlayerConfig {
             grid_size: "medium".to_string(),
             sidebar_expanded: true,
             bg_style: "blurred".to_string(),
-            glass_opacity: 85,
+            glass_opacity: 25,
             sort_mode: "date_desc".to_string(),
             solid_color: default_solid_color(),
             associations_registered: false,
+            language: default_language(),
+            theme_mode: default_theme_mode(),
+            onboarding_completed: false,
+            favorites: Vec::new(),
+            bookmarks: Vec::new(),
+            recent_progress: Vec::new(),
+            window_w: default_win_w(),
+            window_h: default_win_h(),
+            window_x: None,
+            window_y: None,
+            window_maximized: false,
+            accent_color: default_accent_color(),
+            bg_color: 0,
+            auto_scan_on_start: true,
+            hw_accel: true,
+            continuous_play: true,
+            auto_hide_controls: true,
+            default_sub_lang: default_language(),
+            default_audio_mode: default_audio_mode(),
+            follow_host_look: true,
         }
     }
 }
@@ -125,6 +223,12 @@ pub struct MediaEntry {
     pub thumb_path: Option<PathBuf>,
     pub size_mb: f64,
     pub modified_secs: u64,
+    #[serde(default)]
+    pub duration_secs: f64,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub resolution: String,
 }
 
 impl MediaEntry {
@@ -186,9 +290,12 @@ impl MediaEntry {
 }
 
 #[allow(dead_code)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Playlist {
     pub name: String,
+    pub description: String,
+    pub kind: String,
     pub items: Vec<String>,
 }
 
@@ -204,6 +311,40 @@ pub fn load_playlists() -> Vec<Playlist> {
         return Vec::new();
     };
     serde_json::from_str(&raw).unwrap_or_default()
+}
+
+pub fn import_m3u_playlist(m3u_path: &Path) -> Option<Playlist> {
+    let raw = fs::read_to_string(m3u_path).ok()?;
+    let base_dir = m3u_path.parent();
+    let mut items = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let p = PathBuf::from(trimmed);
+        let resolved = if p.is_absolute() {
+            p
+        } else if let Some(b) = base_dir {
+            b.join(p)
+        } else {
+            p
+        };
+        if resolved.exists() {
+            items.push(resolved.to_string_lossy().to_string());
+        }
+    }
+    let name = m3u_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Playlist importada")
+        .to_string();
+    Some(Playlist {
+        name,
+        description: String::new(),
+        kind: "mixed".to_string(),
+        items,
+    })
 }
 
 #[allow(dead_code)]
@@ -283,6 +424,23 @@ pub fn probe_media(path: &Path) -> Result<MediaInfo> {
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0);
 
+    let tags = val.get("format").and_then(|f| f.get("tags"));
+    let artist = tags
+        .and_then(|t| {
+            t.get("artist")
+                .or_else(|| t.get("ARTIST"))
+                .or_else(|| t.get("album_artist"))
+                .or_else(|| t.get("ALBUM_ARTIST"))
+        })
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let title = tags
+        .and_then(|t| t.get("title").or_else(|| t.get("TITLE")))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
     let mut width = 0u32;
     let mut height = 0u32;
     let mut fps = 30.0f64;
@@ -291,8 +449,14 @@ pub fn probe_media(path: &Path) -> Result<MediaInfo> {
 
     if let Some(streams) = val.get("streams").and_then(|s| s.as_array()) {
         for s in streams {
+            let disp_attached = s
+                .get("disposition")
+                .and_then(|d| d.get("attached_pic"))
+                .and_then(|a| a.as_u64())
+                .unwrap_or(0)
+                == 1;
             match s.get("codec_type").and_then(|t| t.as_str()) {
-                Some("video") => {
+                Some("video") if !disp_attached => {
                     width = s.get("width").and_then(|w| w.as_u64()).unwrap_or(1280) as u32;
                     height = s.get("height").and_then(|h| h.as_u64()).unwrap_or(720) as u32;
                     codec = s
@@ -334,6 +498,8 @@ pub fn probe_media(path: &Path) -> Result<MediaInfo> {
         codec,
         has_audio,
         size_mb,
+        artist,
+        title,
     })
 }
 
@@ -363,20 +529,93 @@ pub fn clear_thumbnail_cache() -> Result<usize> {
     Ok(removed)
 }
 
-pub fn ensure_thumbnail_sync(video_path: &Path) -> Option<PathBuf> {
-    let out = thumb_cache_path(video_path);
+pub fn is_audio_path(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    AUDIO_EXTENSIONS.contains(&ext.as_str())
+}
+
+pub fn ensure_thumbnail_sync(media_path: &Path) -> Option<PathBuf> {
+    let out = thumb_cache_path(media_path);
     if out.exists() {
         return Some(out);
     }
     let _ = fs::create_dir_all(out.parent()?);
+
+    if is_audio_path(media_path) {
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(media_path)
+            .args([
+                "-map",
+                "0:v:0",
+                "-vframes",
+                "1",
+                "-vf",
+                "scale=512:512:force_original_aspect_ratio=increase,crop=512:512,format=yuvj420p",
+            ])
+            .arg(&out)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        if cmd.status().ok().map(|s| s.success()) == Some(true) && out.exists() {
+            return Some(out);
+        }
+        if let Some(parent) = media_path.parent() {
+            let in_downloads = parent
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.eq_ignore_ascii_case("downloads"))
+                .unwrap_or(false);
+            if !in_downloads {
+                for candidate in [
+                    "cover.jpg",
+                    "cover.png",
+                    "folder.jpg",
+                    "folder.png",
+                    "album.jpg",
+                    "album.png",
+                    "front.jpg",
+                    "artwork.jpg",
+                ] {
+                    let p = parent.join(candidate);
+                    if p.exists() {
+                        let mut ccmd = Command::new("ffmpeg");
+                        ccmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+                            .arg(&p)
+                            .args([
+                                "-vframes",
+                                "1",
+                                "-vf",
+                                "scale=512:512:force_original_aspect_ratio=increase,crop=512:512,format=yuvj420p",
+                            ])
+                            .arg(&out)
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null());
+                        #[cfg(windows)]
+                        ccmd.creation_flags(CREATE_NO_WINDOW);
+                        if ccmd.status().ok().map(|s| s.success()) == Some(true) && out.exists() {
+                            return Some(out);
+                        }
+                    }
+                }
+            }
+        }
+        return None;
+    }
+
     let mut cmd = Command::new("ffmpeg");
     cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-ss", "3", "-i"])
-        .arg(video_path)
+        .arg(media_path)
         .args([
             "-vframes",
             "1",
             "-vf",
-            "scale=320:180:force_original_aspect_ratio=increase,crop=320:180",
+            "scale=480:270:force_original_aspect_ratio=increase,crop=480:270",
         ])
         .arg(&out)
         .stdout(Stdio::null())
@@ -390,10 +629,149 @@ pub fn ensure_thumbnail_sync(video_path: &Path) -> Option<PathBuf> {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct SubtitleCue {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+fn parse_srt_timestamp(s: &str) -> Option<f64> {
+    let s = s.trim().replace(',', ".");
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: f64 = parts[0].parse().ok()?;
+    let m: f64 = parts[1].parse().ok()?;
+    let sec: f64 = parts[2].parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + sec)
+}
+
+pub fn find_subtitle_path(media_path: &Path) -> Option<PathBuf> {
+    let parent = media_path.parent()?;
+    let stem = media_path.file_stem()?.to_string_lossy();
+    for suffix in [".srt", ".es.srt", ".en.srt", ".vtt"] {
+        let p = parent.join(format!("{stem}{suffix}"));
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn load_sidecar_subtitles(media_path: &Path) -> Vec<SubtitleCue> {
+    let Some(sub_path) = find_subtitle_path(media_path) else {
+        return Vec::new();
+    };
+    let Ok(raw) = fs::read_to_string(sub_path) else {
+        return Vec::new();
+    };
+    let mut cues = Vec::new();
+    let normalized = raw.replace("\r\n", "\n");
+    for block in normalized.split("\n\n") {
+        let lines: Vec<&str> = block.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        if lines.len() < 2 {
+            continue;
+        }
+        let time_idx = if lines[0].contains("-->") { 0 } else { 1 };
+        if time_idx >= lines.len() || !lines[time_idx].contains("-->") {
+            continue;
+        }
+        let mut parts = lines[time_idx].split("-->");
+        let Some(start_str) = parts.next() else {
+            continue;
+        };
+        let Some(end_str) = parts.next() else {
+            continue;
+        };
+        let end_clean = end_str.split_whitespace().next().unwrap_or(end_str);
+        if let (Some(start), Some(end)) = (parse_srt_timestamp(start_str), parse_srt_timestamp(end_clean)) {
+            let text = lines[time_idx + 1..].join(" ");
+            if !text.is_empty() {
+                cues.push(SubtitleCue { start, end, text });
+            }
+        }
+    }
+    cues
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VerificationReport {
+    pub total_files: usize,
+    pub ffmpeg_ok: bool,
+    pub ffprobe_ok: bool,
+    pub folder_stats: Vec<(String, String, usize)>,
+    pub missing_subtitles_count: usize,
+    pub missing_covers_count: usize,
+    pub downloads_linked: bool,
+}
+
+pub fn check_tool_available(tool: &str) -> bool {
+    use std::sync::OnceLock;
+    static FFMPEG_OK: OnceLock<bool> = OnceLock::new();
+    static FFPROBE_OK: OnceLock<bool> = OnceLock::new();
+    let probe = |name: &str| {
+        let mut cmd = Command::new(name);
+        cmd.arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.status().map(|s| s.success()).unwrap_or(false)
+    };
+    match tool {
+        "ffmpeg" => *FFMPEG_OK.get_or_init(|| probe("ffmpeg")),
+        "ffprobe" => *FFPROBE_OK.get_or_init(|| probe("ffprobe")),
+        _ => probe(tool),
+    }
+}
+
+pub fn compute_verification_report(library: &[MediaEntry], config: &PlayerConfig) -> VerificationReport {
+    let mut folder_stats = Vec::new();
+    for root in default_media_roots(config) {
+        if root.exists() {
+            let root_lower = root.to_string_lossy().to_ascii_lowercase();
+            let count = library
+                .iter()
+                .filter(|m| m.path.to_string_lossy().to_ascii_lowercase().starts_with(&root_lower))
+                .count();
+            if count > 0 || config.folders.iter().any(|f| f.eq_ignore_ascii_case(&root.to_string_lossy())) {
+                let name = root
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Carpeta")
+                    .to_string();
+                folder_stats.push((name, root.to_string_lossy().to_string(), count));
+            }
+        }
+    }
+    let missing_subtitles_count = library
+        .iter()
+        .filter(|m| !m.is_audio && find_subtitle_path(&m.path).is_none())
+        .count();
+    let missing_covers_count = library
+        .iter()
+        .filter(|m| m.thumb_path.is_none())
+        .count();
+    let downloads_linked = folder_stats
+        .iter()
+        .any(|(n, p, _)| n.eq_ignore_ascii_case("downloads") || p.to_ascii_lowercase().contains("download"));
+    VerificationReport {
+        total_files: library.len(),
+        ffmpeg_ok: check_tool_available("ffmpeg"),
+        ffprobe_ok: check_tool_available("ffprobe"),
+        folder_stats,
+        missing_subtitles_count,
+        missing_covers_count,
+        downloads_linked,
+    }
+}
+
 const MAX_SCAN_DEPTH: usize = 4;
 
 const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mkv", "webm", "mov", "avi", "flv", "wmv", "ts", "m4v", "3gp", "mpg", "mpeg", "vob",
+    "mp4", "mkv", "webm", "mov", "avi", "flv", "wmv", "m4v", "3gp", "mpg", "mpeg", "vob",
     "ogv",
 ];
 
@@ -492,6 +870,7 @@ pub fn register_windows_file_associations() -> Result<()> {
         "",
         "/f",
     ])?;
+    cleanup_legacy_rustyplay_associations();
     run_reg(&[
         "add",
         r"HKCU\Software\RegisteredApplications",
@@ -597,6 +976,47 @@ pub fn register_windows_file_associations() -> Result<()> {
     let _ = ps.status();
 
     Ok(())
+}
+
+fn cleanup_legacy_rustyplay_associations() {
+    let run_reg_ignore = |args: &[&str]| {
+        let mut cmd = Command::new("reg");
+        cmd.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.status();
+    };
+    run_reg_ignore(&["delete", r"HKCU\Software\Classes\RustyPlay.Media", "/f"]);
+    run_reg_ignore(&[
+        "delete",
+        r"HKCU\Software\Classes\Applications\rustyplay.exe",
+        "/f",
+    ]);
+    run_reg_ignore(&["delete", r"HKCU\Software\RustyPlay", "/f"]);
+    run_reg_ignore(&[
+        "delete",
+        r"HKCU\Software\RegisteredApplications",
+        "/v",
+        "RustyPlay",
+        "/f",
+    ]);
+    run_reg_ignore(&[
+        "delete",
+        r"HKCU\Software\Classes\SystemFileAssociations\video\OpenWithList\rustyplay.exe",
+        "/f",
+    ]);
+    run_reg_ignore(&[
+        "delete",
+        r"HKCU\Software\Classes\SystemFileAssociations\audio\OpenWithList\rustyplay.exe",
+        "/f",
+    ]);
+    for ext in VIDEO_EXTENSIONS.iter().chain(AUDIO_EXTENSIONS.iter()) {
+        let dotted = format!(".{ext}");
+        let open_with_progids = format!(r"HKCU\Software\Classes\{dotted}\OpenWithProgids");
+        let open_with_list = format!(r"HKCU\Software\Classes\{dotted}\OpenWithList\rustyplay.exe");
+        run_reg_ignore(&["delete", &open_with_progids, "/v", "RustyPlay.Media", "/f"]);
+        run_reg_ignore(&["delete", &open_with_list, "/f"]);
+    }
 }
 
 pub fn unregister_windows_file_associations() -> Result<()> {
@@ -752,7 +1172,7 @@ fn scan_dir_recursive(
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let cached = thumb_cache_path(&p);
-        let thumb_path = if !is_audio && cached.exists() {
+        let thumb_path = if cached.exists() {
             Some(cached)
         } else {
             None
@@ -764,6 +1184,9 @@ fn scan_dir_recursive(
             thumb_path,
             size_mb,
             modified_secs,
+            duration_secs: 0.0,
+            artist: String::new(),
+            resolution: if is_audio { "Audio".to_string() } else { "Video".to_string() },
         });
     }
 }
@@ -995,10 +1418,12 @@ impl MediaEngine {
                     }
 
                     frame_idx += 1;
-                    let elapsed_secs = start_secs + (frame_idx as f64 / fps);
-                    shared_v
-                        .position_ms
-                        .store((elapsed_secs * 1000.0) as u64, Ordering::Relaxed);
+                    if shared_v.generation.load(Ordering::SeqCst) == gen {
+                        let elapsed_secs = start_secs + (frame_idx as f64 / fps);
+                        shared_v
+                            .position_ms
+                            .store((elapsed_secs * 1000.0) as u64, Ordering::Relaxed);
+                    }
                 }
 
                 let _ = child.kill();
@@ -1007,10 +1432,41 @@ impl MediaEngine {
             });
         }
 
+        if info.width == 0 || info.height == 0 {
+            let shared_clock = Arc::clone(&self.shared);
+            let total_dur = info.duration;
+            thread::spawn(move || {
+                let mut elapsed = start_secs;
+                let mut last_tick = Instant::now();
+                loop {
+                    if shared_clock.generation.load(Ordering::SeqCst) != gen {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(80));
+                    let now = Instant::now();
+                    if shared_clock.playing.load(Ordering::SeqCst)
+                        && shared_clock.generation.load(Ordering::SeqCst) == gen
+                    {
+                        elapsed += now.duration_since(last_tick).as_secs_f64() * speed;
+                        if total_dur > 0.0 && elapsed >= total_dur {
+                            elapsed = total_dur;
+                        }
+                        if shared_clock.generation.load(Ordering::SeqCst) == gen {
+                            shared_clock
+                                .position_ms
+                                .store((elapsed * 1000.0) as u64, Ordering::Relaxed);
+                        }
+                    }
+                    last_tick = now;
+                }
+            });
+        }
+
         if info.has_audio {
             let shared_a = Arc::clone(&self.shared);
             let sink_a = Arc::clone(&self.sink);
             let path_a = path;
+            let is_audio_only = info.width == 0 || info.height == 0;
             thread::spawn(move || {
                 let mut cmd = Command::new("ffmpeg");
                 cmd.args(["-hide_banner", "-loglevel", "error", "-ss"])
@@ -1048,6 +1504,21 @@ impl MediaEngine {
                         break;
                     };
                     if n == 0 {
+                        if is_audio_only {
+                            let active_sink = sink_a
+                                .lock()
+                                .ok()
+                                .and_then(|guard| guard.as_ref().map(Arc::clone));
+                            if let Some(s) = active_sink {
+                                while !s.empty() && shared_a.generation.load(Ordering::SeqCst) == gen {
+                                    thread::sleep(Duration::from_millis(50));
+                                }
+                            }
+                            if shared_a.generation.load(Ordering::SeqCst) == gen {
+                                shared_a.ended.store(true, Ordering::SeqCst);
+                                shared_a.playing.store(false, Ordering::SeqCst);
+                            }
+                        }
                         break;
                     }
                     let sample_count = n / 2;
@@ -1161,4 +1632,123 @@ fn compute_decode_size(w: u32, h: u32, max_w: u32) -> (u32, u32) {
     let nw = max_w & !1;
     let nh = ((h as f64 * scale).round() as u32).max(2) & !1;
     (nw, nh)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HostLookColors {
+    pub accent: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HostLookSnapshot {
+    pub theme: Option<String>,
+    pub language: Option<String>,
+    pub accent: Option<String>,
+    pub material: Option<String>,
+    pub colors: Option<HostLookColors>,
+}
+
+pub fn resolve_look_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("RUSTYFILES_LOOK") {
+        let pb = PathBuf::from(p);
+        if !pb.as_os_str().is_empty() {
+            return Some(pb);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent2) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+            let candidate = parent2.join("look.json");
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+pub fn read_host_look(path: &Path) -> Option<HostLookSnapshot> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<HostLookSnapshot>(&raw).ok()
+}
+
+fn parse_hex_rgb(raw: &str) -> Option<u32> {
+    let hex = raw.trim().trim_start_matches('#');
+    if hex.len() >= 6 {
+        u32::from_str_radix(&hex[..6], 16).ok()
+    } else {
+        None
+    }
+}
+
+pub fn map_supported_language(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    let code = lower.split(['-', '_']).next().unwrap_or("en");
+    match code {
+        "es" | "en" | "fr" | "pt" => code.to_string(),
+        _ => "en".to_string(),
+    }
+}
+
+pub fn apply_host_look_to_config(cfg: &mut PlayerConfig, snap: &HostLookSnapshot) -> bool {
+    let mut changed = false;
+    let is_black = snap.theme.as_deref() == Some("black");
+
+    if let Some(theme) = snap.theme.as_deref() {
+        let mapped = match theme {
+            "light" => "light",
+            "dark" | "black" => "dark",
+            "system" => "system",
+            _ => "system",
+        };
+        if cfg.theme_mode != mapped {
+            cfg.theme_mode = mapped.to_string();
+            changed = true;
+        }
+    }
+
+    if is_black {
+        if cfg.bg_style != "solid" {
+            cfg.bg_style = "solid".to_string();
+            changed = true;
+        }
+        if cfg.bg_color != 0x050505 {
+            cfg.bg_color = 0x050505;
+            changed = true;
+        }
+    } else if let Some(material) = snap.material.as_deref() {
+        let mapped_style = match material {
+            "solid" => "solid",
+            "glass" | "acrylic" | "mica" | "mica_alt" => "blurred",
+            _ => "blurred",
+        };
+        if cfg.bg_style != mapped_style {
+            cfg.bg_style = mapped_style.to_string();
+            changed = true;
+        }
+        if cfg.bg_color != 0 {
+            cfg.bg_color = 0;
+            changed = true;
+        }
+    }
+
+    let accent_str = snap
+        .accent
+        .as_deref()
+        .or_else(|| snap.colors.as_ref().and_then(|c| c.accent.as_deref()));
+    if let Some(acc) = accent_str.and_then(parse_hex_rgb) {
+        if cfg.accent_color != acc {
+            cfg.accent_color = acc;
+            changed = true;
+        }
+    }
+
+    if let Some(lang) = snap.language.as_deref() {
+        let mapped_lang = map_supported_language(lang);
+        if cfg.language != mapped_lang {
+            cfg.language = mapped_lang;
+            changed = true;
+        }
+    }
+
+    changed
 }

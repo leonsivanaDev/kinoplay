@@ -2,87 +2,123 @@
 
 mod assets;
 mod player;
+mod theme;
+mod ui_library;
+mod ui_onboarding;
+mod ui_player;
+mod ui_playlists_folders;
+mod ui_settings;
 
 use assets::PlayerAssets;
+use theme::{resolve_theme_custom, ThemeColors};
 use gpui::{
-    div, img, prelude::*, px, rgb, rgba, svg, App, AppContext, Application, Bounds, Context,
-    FontWeight, ImageSource, KeyDownEvent, MouseDownEvent, MouseMoveEvent, ObjectFit, Render,
-    RenderImage, SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowControlArea, WindowOptions,
+    div, point, prelude::*, px, rgba, svg, App, AppContext, Application, Bounds, Context,
+    KeyDownEvent, Render, SharedString, Size, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowOptions,
 };
 use player::{
-    clear_thumbnail_cache, ensure_thumbnail_sync, load_library_cache, probe_media,
-    register_windows_file_associations, save_library_cache, scan_media_library_with_config,
-    snapshots_dir, sort_media_entries, unregister_windows_file_associations, MediaEngine,
-    MediaEntry, MediaInfo, PlayerConfig,
+    apply_host_look_to_config, compute_verification_report, ensure_thumbnail_sync,
+    load_library_cache, load_playlists, load_sidecar_subtitles, map_supported_language,
+    probe_media, read_host_look, register_windows_file_associations, resolve_look_path,
+    save_library_cache, save_playlists, scan_media_library_with_config, snapshots_dir,
+    sort_media_entries, unregister_windows_file_associations, MediaEngine, MediaEntry, MediaInfo,
+    PlayerConfig, Playlist, RecentProgress, SubtitleCue, VerificationReport,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 #[derive(PartialEq, Eq, Clone, Copy)]
-enum NavSection {
+pub(crate) enum NavSection {
     Home,
-    Music,
     Videos,
-    Queue,
+    Music,
+    Folders,
     Playlists,
+    Favorites,
     Settings,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
-enum ViewMode {
+pub(crate) enum ViewMode {
+    Onboarding,
     Library,
     Player,
 }
 
-struct RustyPlayApp {
-    engine: MediaEngine,
-    config: PlayerConfig,
-    mode: ViewMode,
-    section: NavSection,
-    search_query: String,
-    search_focused: bool,
-    hex_input: String,
-    hex_input_focused: bool,
-    support_thanked: bool,
-    show_support_dialog: bool,
-    library: Vec<MediaEntry>,
-    queue: Vec<MediaEntry>,
-    current_path: Option<PathBuf>,
-    info: MediaInfo,
-    show_queue_drawer: bool,
-    show_properties: bool,
-    paused: bool,
-    muted: bool,
-    loop_video: bool,
-    volume: f32,
-    speed: f64,
-    status_text: String,
-    is_scanning: bool,
-    scan_rx: Receiver<(Vec<MediaEntry>, bool)>,
-    thumb_rx: Receiver<(PathBuf, PathBuf)>,
-    last_bg_key: Option<(ViewMode, String)>,
-    last_rendered_frame: Option<Arc<RenderImage>>,
-    last_mouse_move: Instant,
-    controls_visible: bool,
+pub(crate) struct KinoPlayApp {
+    pub(crate) engine: MediaEngine,
+    pub(crate) config: PlayerConfig,
+    pub(crate) mode: ViewMode,
+    pub(crate) section: NavSection,
+    pub(crate) search_query: String,
+    pub(crate) search_focused: bool,
+    pub(crate) new_playlist_name: String,
+    pub(crate) playlist_input_focused: bool,
+    pub(crate) playlists: Vec<Playlist>,
+    pub(crate) selected_playlist_idx: usize,
+    pub(crate) library: Vec<MediaEntry>,
+    pub(crate) queue: Vec<MediaEntry>,
+    pub(crate) current_path: Option<PathBuf>,
+    pub(crate) current_cover_path: Option<PathBuf>,
+    pub(crate) info: MediaInfo,
+    pub(crate) subtitles: Vec<SubtitleCue>,
+    pub(crate) subtitles_enabled: bool,
+    pub(crate) show_queue_drawer: bool,
+    pub(crate) show_properties: bool,
+    pub(crate) show_audio_cc_popover: bool,
+    pub(crate) paused: bool,
+    pub(crate) muted: bool,
+    pub(crate) loop_video: bool,
+    pub(crate) shuffle_mode: bool,
+    pub(crate) volume: f32,
+    pub(crate) speed: f64,
+    pub(crate) is_scrubbing: bool,
+    pub(crate) scrub_secs: f64,
+    pub(crate) disc_angle: f32,
+    pub(crate) disc_pulse: f32,
+    pub(crate) video_period_filter: String,
+    pub(crate) video_res_filter: String,
+    pub(crate) video_group_by_date: bool,
+    pub(crate) music_filter: String,
+    pub(crate) fav_filter: String,
+    pub(crate) selected_folder_idx: usize,
+    pub(crate) current_folder_path: Option<PathBuf>,
+    pub(crate) queue_from_playlist: bool,
+    pub(crate) playlist_editor_open: bool,
+    pub(crate) editing_playlist_idx: Option<usize>,
+    pub(crate) pl_draft_name: String,
+    pub(crate) pl_draft_desc: String,
+    pub(crate) pl_draft_kind: String,
+    pub(crate) pl_draft_items: Vec<String>,
+    pub(crate) pl_lib_filter: String,
+    pub(crate) pl_lib_search: String,
+    pub(crate) pl_focus_field: u8,
+    pub(crate) onboarding_step: u8,
+    pub(crate) last_seek_hold: Option<(f64, Instant)>,
+    pub(crate) status_text: String,
+    pub(crate) is_scanning: bool,
+    pub(crate) verification: VerificationReport,
+    pub(crate) scan_rx: Receiver<(Vec<MediaEntry>, bool)>,
+    pub(crate) thumb_rx: Receiver<(PathBuf, PathBuf)>,
+    pub(crate) last_mouse_move: Instant,
+    pub(crate) controls_visible: bool,
 }
 
-impl RustyPlayApp {
-    fn new(initial_file: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
-        let config = PlayerConfig::load();
-        let hex_input = format!("{:06x}", config.solid_color & 0xffffff);
+impl KinoPlayApp {
+    fn new(initial_files: Vec<PathBuf>, config: PlayerConfig, cx: &mut Context<Self>) -> Self {
         let mut cached = load_library_cache();
         sort_media_entries(&mut cached, &config.sort_mode);
+        let playlists = load_playlists();
+        let verification = compute_verification_report(&cached, &config);
 
         let (scan_tx, scan_rx) = channel();
         let mut cfg_bg = config.clone();
         thread::spawn(move || {
             let mut assoc_now = false;
-            if !cfg_bg.associations_registered && register_windows_file_associations().is_ok() {
+            if register_windows_file_associations().is_ok() && !cfg_bg.associations_registered {
                 cfg_bg.associations_registered = true;
                 let _ = cfg_bg.save();
                 assoc_now = true;
@@ -97,57 +133,124 @@ impl RustyPlayApp {
             Self::spawn_thumb_loader(&cached, tx);
         }
 
-        let initial_status = if cached.is_empty() {
-            "Cargando biblioteca...".into()
+        let initial_mode = if !initial_files.is_empty() {
+            ViewMode::Player
+        } else if !config.onboarding_completed {
+            ViewMode::Onboarding
         } else {
-            format!("Biblioteca lista: {} elementos", cached.len())
+            ViewMode::Library
         };
 
         let mut app = Self {
             engine: MediaEngine::new(),
             config,
-            mode: if initial_file.is_some() {
-                ViewMode::Player
-            } else {
-                ViewMode::Library
-            },
+            mode: initial_mode,
             section: NavSection::Home,
             search_query: String::new(),
             search_focused: false,
-            hex_input,
-            hex_input_focused: false,
-            support_thanked: false,
-            show_support_dialog: false,
+            new_playlist_name: String::new(),
+            playlist_input_focused: false,
+            playlists,
+            selected_playlist_idx: 0,
             library: cached,
             queue: Vec::new(),
             current_path: None,
+            current_cover_path: None,
             info: MediaInfo::default(),
+            subtitles: Vec::new(),
+            subtitles_enabled: true,
             show_queue_drawer: false,
             show_properties: false,
+            show_audio_cc_popover: false,
             paused: true,
             muted: false,
             loop_video: false,
+            shuffle_mode: false,
             volume: 0.85,
             speed: 1.0,
-            status_text: initial_status,
+            is_scrubbing: false,
+            scrub_secs: 0.0,
+            disc_angle: 0.0,
+            disc_pulse: 0.0,
+            video_period_filter: "all".to_string(),
+            video_res_filter: "all".to_string(),
+            video_group_by_date: true,
+            music_filter: "albums".to_string(),
+            fav_filter: "all".to_string(),
+            selected_folder_idx: 0,
+            current_folder_path: None,
+            queue_from_playlist: false,
+            playlist_editor_open: false,
+            editing_playlist_idx: None,
+            pl_draft_name: String::new(),
+            pl_draft_desc: String::new(),
+            pl_draft_kind: "mixed".to_string(),
+            pl_draft_items: Vec::new(),
+            pl_lib_filter: "all".to_string(),
+            pl_lib_search: String::new(),
+            pl_focus_field: 0,
+            onboarding_step: 1,
+            last_seek_hold: None,
+            status_text: "Biblioteca lista".into(),
             is_scanning: true,
+            verification,
             scan_rx,
             thumb_rx,
-            last_bg_key: None,
-            last_rendered_frame: None,
             last_mouse_move: Instant::now(),
             controls_visible: true,
         };
 
-        if let Some(p) = initial_file {
+        if initial_files.len() > 1 {
+            let entries: Vec<MediaEntry> = initial_files
+                .iter()
+                .filter(|p| p.exists())
+                .map(|p| Self::make_entry_for_path(p))
+                .collect();
+            if let Some(first) = entries.first().map(|m| m.path.clone()) {
+                app.queue = entries;
+                app.queue_from_playlist = true;
+                app.show_queue_drawer = true;
+                app.open_media(first, true);
+            }
+        } else if let Some(p) = initial_files.into_iter().next() {
             app.open_media(p, true);
         }
 
         cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+            let mut last_ui_tick = Instant::now();
+            let mut last_look_check = Instant::now();
+            let look_path = resolve_look_path();
+            let mut last_look_mtime = look_path
+                .as_ref()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .and_then(|m| m.modified().ok());
             loop {
                 cx.background_executor().timer(Duration::from_millis(16)).await;
+                let look_changed_snap = if last_look_check.elapsed() >= Duration::from_secs(1) {
+                    last_look_check = Instant::now();
+                    if let Some(ref lp) = look_path {
+                        let cur_mtime = std::fs::metadata(lp).ok().and_then(|m| m.modified().ok());
+                        if cur_mtime != last_look_mtime {
+                            last_look_mtime = cur_mtime;
+                            read_host_look(lp)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let res = this.update(cx, |app, cx| {
                     let mut dirty = false;
+                    if let Some(ref snap) = look_changed_snap {
+                        if app.config.follow_host_look
+                            && apply_host_look_to_config(&mut app.config, snap)
+                        {
+                            dirty = true;
+                        }
+                    }
                     while let Ok((mut scanned, assoc_now)) = app.scan_rx.try_recv() {
                         if assoc_now {
                             app.config.associations_registered = true;
@@ -159,16 +262,47 @@ impl RustyPlayApp {
                         app.thumb_rx = rx;
                         app.status_text = format!("Biblioteca lista: {} elementos", scanned.len());
                         app.library = scanned;
+                        if let Some(ref cur) = app.current_path {
+                            if !app.library.iter().any(|m| &m.path == cur) {
+                                app.library.insert(0, Self::make_entry_for_path(cur));
+                            }
+                        }
+                        app.verification = compute_verification_report(&app.library, &app.config);
                         app.is_scanning = false;
                         dirty = true;
                     }
                     while let Ok((vid, thumb)) = app.thumb_rx.try_recv() {
+                        if app.current_path.as_ref() == Some(&vid) {
+                            app.current_cover_path = Some(thumb.clone());
+                        }
                         if let Some(item) = app.library.iter_mut().find(|m| m.path == vid) {
                             item.thumb_path = Some(thumb);
+                            app.verification.missing_covers_count =
+                                app.library.iter().filter(|m| m.thumb_path.is_none()).count();
                             dirty = true;
                         }
                     }
                     if app.engine.shared.frame_dirty.swap(false, Ordering::AcqRel) {
+                        dirty = true;
+                    }
+                    if app.disc_pulse > 0.001 {
+                        app.disc_pulse = (app.disc_pulse - 0.12).max(0.0);
+                        dirty = true;
+                    }
+                    let is_audio_playing = !app.paused
+                        && app.current_path.is_some()
+                        && app.info.width == 0;
+                    if is_audio_playing {
+                        app.disc_angle = (app.disc_angle + 0.004) % 1.0;
+                        if app.mode == ViewMode::Player {
+                            dirty = true;
+                        }
+                    }
+                    if !app.paused
+                        && app.current_path.is_some()
+                        && last_ui_tick.elapsed() >= Duration::from_millis(180)
+                    {
+                        last_ui_tick = Instant::now();
                         dirty = true;
                     }
                     if app.engine.shared.ended.swap(false, Ordering::SeqCst) {
@@ -177,16 +311,21 @@ impl RustyPlayApp {
                             if let Some(p) = app.current_path.clone() {
                                 app.open_media(p, false);
                             }
-                        } else {
+                        } else if app.config.continuous_play {
                             app.play_next();
+                        } else {
+                            app.paused = true;
                         }
                     }
                     if app.mode == ViewMode::Player
+                        && app.config.auto_hide_controls
+                        && app.info.width > 0
                         && !app.paused
                         && !app.show_queue_drawer
                         && !app.show_properties
+                        && !app.show_audio_cc_popover
                         && app.controls_visible
-                        && app.last_mouse_move.elapsed() >= Duration::from_millis(2500)
+                        && app.last_mouse_move.elapsed() >= Duration::from_millis(2800)
                     {
                         app.controls_visible = false;
                         dirty = true;
@@ -205,11 +344,13 @@ impl RustyPlayApp {
         app
     }
 
-    fn spawn_thumb_loader(library: &[MediaEntry], tx: std::sync::mpsc::Sender<(PathBuf, PathBuf)>) {
+    pub(crate) fn spawn_thumb_loader(
+        library: &[MediaEntry],
+        tx: std::sync::mpsc::Sender<(PathBuf, PathBuf)>,
+    ) {
         let paths_for_thumbs: Vec<PathBuf> = library
             .iter()
-            .filter(|m| !m.is_audio && m.thumb_path.is_none())
-            .take(24)
+            .filter(|m| m.thumb_path.is_none())
             .map(|m| m.path.clone())
             .collect();
         if !paths_for_thumbs.is_empty() {
@@ -223,7 +364,7 @@ impl RustyPlayApp {
         }
     }
 
-    fn rescan_library(&mut self) {
+    pub(crate) fn rescan_library(&mut self) {
         let (scan_tx, scan_rx) = channel();
         let cfg_bg = self.config.clone();
         self.scan_rx = scan_rx;
@@ -252,30 +393,25 @@ impl RustyPlayApp {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .unwrap_or_default();
-        let is_audio = matches!(
-            ext.as_str(),
-            "mp3" | "wav" | "m4a" | "ogg" | "flac" | "aac" | "opus" | "wma" | "aiff" | "alac"
-        );
+        let is_audio = player::is_audio_path(path);
         MediaEntry {
             path: path.to_path_buf(),
             name,
             is_audio,
-            thumb_path: if is_audio {
-                None
-            } else {
-                ensure_thumbnail_sync(path)
-            },
+            thumb_path: ensure_thumbnail_sync(path),
             size_mb,
             modified_secs,
+            duration_secs: 0.0,
+            artist: String::new(),
+            resolution: if is_audio {
+                "Audio".to_string()
+            } else {
+                "Video".to_string()
+            },
         }
     }
 
-    fn open_media(&mut self, path: PathBuf, enter_player: bool) {
+    pub(crate) fn open_media(&mut self, path: PathBuf, enter_player: bool) {
         if !path.exists() {
             self.status_text = format!("No encontrado: {}", path.display());
             return;
@@ -283,24 +419,60 @@ impl RustyPlayApp {
         if !self.library.iter().any(|m| m.path == path) {
             let entry = Self::make_entry_for_path(&path);
             self.library.insert(0, entry);
+        } else if let Some(item) = self.library.iter_mut().find(|m| m.path == path) {
+            if item.thumb_path.is_none() {
+                item.thumb_path = ensure_thumbnail_sync(&path);
+            }
         }
-        if !self.queue.iter().any(|m| m.path == path) {
+        if !self.queue_from_playlist || !self.queue.iter().any(|m| m.path == path) {
+            self.queue_from_playlist = false;
             if let Some(found) = self.library.iter().find(|m| m.path == path).cloned() {
-                self.queue.push(found);
+                self.queue = vec![found];
+            } else {
+                self.queue = vec![Self::make_entry_for_path(&path)];
             }
         }
 
         match probe_media(&path) {
             Ok(info) => {
-                let is_video = info.width > 0;
+                if let Some(item) = self.library.iter_mut().find(|m| m.path == path) {
+                    item.duration_secs = info.duration;
+                    if !info.artist.is_empty() {
+                        item.artist = info.artist.clone();
+                    }
+                    if info.height >= 2160 {
+                        item.resolution = "4K".to_string();
+                    } else if info.height >= 1080 {
+                        item.resolution = "1080p".to_string();
+                    } else if info.height > 0 {
+                        item.resolution = format!("{}p", info.height);
+                    } else {
+                        item.resolution = info.codec.clone();
+                    }
+                }
+                self.subtitles = load_sidecar_subtitles(&path);
                 self.info = info.clone();
                 self.current_path = Some(path.clone());
+                self.current_cover_path = ensure_thumbnail_sync(&path);
                 self.paused = false;
                 self.last_mouse_move = Instant::now();
                 self.controls_visible = true;
-                if enter_player && is_video {
+                if enter_player {
                     self.mode = ViewMode::Player;
                 }
+                let p_str = path.to_string_lossy().to_string();
+                self.config.recent_progress.retain(|r| r.path != p_str);
+                self.config.recent_progress.insert(
+                    0,
+                    RecentProgress {
+                        path: p_str,
+                        position_secs: 0.0,
+                        duration_secs: info.duration,
+                    },
+                );
+                self.config.recent_progress.truncate(6);
+                let _ = self.config.save();
+
                 let vol = if self.muted { 0.0 } else { self.volume };
                 self.engine
                     .start_playback(path.clone(), info, 0.0, self.speed, vol);
@@ -316,17 +488,103 @@ impl RustyPlayApp {
         }
     }
 
-    fn stop_playback(&mut self) {
-        self.engine.stop();
-        self.current_path = None;
-        self.paused = true;
-        self.mode = ViewMode::Library;
-        self.show_properties = false;
-        self.show_queue_drawer = false;
-        self.status_text = "Reproduccion detenida".into();
+    pub(crate) fn play_playlist(&mut self, pl: &Playlist) {
+        let mut entries = Vec::new();
+        for p_str in &pl.items {
+            let pb = PathBuf::from(p_str);
+            if pb.exists() {
+                if let Some(found) = self.library.iter().find(|m| m.path == pb).cloned() {
+                    entries.push(found);
+                } else {
+                    entries.push(Self::make_entry_for_path(&pb));
+                }
+            }
+        }
+        if let Some(first) = entries.first().map(|m| m.path.clone()) {
+            self.queue = entries;
+            self.queue_from_playlist = true;
+            self.show_queue_drawer = true;
+            self.open_media(first, true);
+        }
     }
 
-    fn seek_to(&mut self, target_secs: f64) {
+    pub(crate) fn up_next_items(&self) -> Vec<MediaEntry> {
+        if !self.queue.is_empty() {
+            return self.queue.clone();
+        }
+        let mut list = Vec::new();
+        if let Some(ref cur) = self.current_path {
+            if let Some(parent) = cur.parent() {
+                list = self
+                    .library
+                    .iter()
+                    .filter(|m| m.path.parent() == Some(parent))
+                    .take(30)
+                    .cloned()
+                    .collect();
+            }
+        }
+        list
+    }
+
+    pub(crate) fn play_folder(&mut self, dir: &Path) {
+        let mut entries: Vec<MediaEntry> = self
+            .library
+            .iter()
+            .filter(|m| m.path.parent() == Some(dir))
+            .cloned()
+            .collect();
+        if entries.is_empty() {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_file() {
+                        let ext = p
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_ascii_lowercase())
+                            .unwrap_or_default();
+                        if matches!(
+                            ext.as_str(),
+                            "mp4"
+                                | "mkv"
+                                | "webm"
+                                | "mov"
+                                | "avi"
+                                | "flv"
+                                | "wmv"
+                                | "m4v"
+                                | "3gp"
+                                | "mpg"
+                                | "mpeg"
+                                | "vob"
+                                | "ogv"
+                                | "mp3"
+                                | "wav"
+                                | "m4a"
+                                | "ogg"
+                                | "flac"
+                                | "aac"
+                                | "opus"
+                                | "wma"
+                                | "aiff"
+                                | "alac"
+                        ) {
+                            entries.push(Self::make_entry_for_path(&p));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(first) = entries.first().map(|m| m.path.clone()) {
+            self.queue = entries;
+            self.queue_from_playlist = true;
+            self.show_queue_drawer = true;
+            self.open_media(first, true);
+        }
+    }
+
+    pub(crate) fn seek_to(&mut self, target_secs: f64) {
         let Some(path) = self.current_path.clone() else {
             return;
         };
@@ -334,12 +592,26 @@ impl RustyPlayApp {
         self.paused = false;
         self.last_mouse_move = Instant::now();
         self.controls_visible = true;
+        self.last_seek_hold = Some((clamped, Instant::now()));
         let vol = if self.muted { 0.0 } else { self.volume };
         self.engine
             .start_playback(path, self.info.clone(), clamped, self.speed, vol);
     }
 
-    fn toggle_pause(&mut self) {
+    pub(crate) fn save_recent_position(&mut self) {
+        let Some(ref cur) = self.current_path else {
+            return;
+        };
+        let p_str = cur.to_string_lossy().to_string();
+        let pos = self.current_secs();
+        if let Some(rp) = self.config.recent_progress.iter_mut().find(|r| r.path == p_str) {
+            rp.position_secs = pos;
+            rp.duration_secs = self.info.duration;
+        }
+        let _ = self.config.save();
+    }
+
+    pub(crate) fn toggle_pause(&mut self) {
         self.last_mouse_move = Instant::now();
         self.controls_visible = true;
         if self.current_path.is_none() {
@@ -349,10 +621,12 @@ impl RustyPlayApp {
             return;
         }
         self.paused = !self.paused;
+        self.disc_pulse = 1.0;
         self.engine.set_paused(self.paused);
+        self.save_recent_position();
     }
 
-    fn cycle_speed(&mut self) {
+    pub(crate) fn cycle_speed(&mut self) {
         let speeds = [1.0, 1.25, 1.5, 2.0, 0.5];
         let idx = speeds
             .iter()
@@ -363,20 +637,20 @@ impl RustyPlayApp {
         self.seek_to(pos);
     }
 
-    fn set_volume(&mut self, vol: f32) {
+    pub(crate) fn set_volume(&mut self, vol: f32) {
         self.volume = vol.clamp(0.0, 1.0);
         self.muted = self.volume <= 0.001;
         self.engine
             .set_volume(if self.muted { 0.0 } else { self.volume });
     }
 
-    fn toggle_mute(&mut self) {
+    pub(crate) fn toggle_mute(&mut self) {
         self.muted = !self.muted;
         self.engine
             .set_volume(if self.muted { 0.0 } else { self.volume });
     }
 
-    fn active_list(&self) -> &[MediaEntry] {
+    pub(crate) fn active_list(&self) -> &[MediaEntry] {
         if !self.queue.is_empty() {
             &self.queue
         } else {
@@ -384,22 +658,29 @@ impl RustyPlayApp {
         }
     }
 
-    fn play_next(&mut self) {
+    pub(crate) fn play_next(&mut self) {
         let list = self.active_list();
         if list.is_empty() {
             return;
         }
-        let idx = self
-            .current_path
-            .as_ref()
-            .and_then(|cur| list.iter().position(|m| &m.path == cur))
-            .map(|i| (i + 1) % list.len())
-            .unwrap_or(0);
+        let idx = if self.shuffle_mode && list.len() > 1 {
+            let secs = std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as usize)
+                .unwrap_or(1);
+            secs % list.len()
+        } else {
+            self.current_path
+                .as_ref()
+                .and_then(|cur| list.iter().position(|m| &m.path == cur))
+                .map(|i| (i + 1) % list.len())
+                .unwrap_or(0)
+        };
         let next = list[idx].path.clone();
         self.open_media(next, false);
     }
 
-    fn play_prev(&mut self) {
+    pub(crate) fn play_prev(&mut self) {
         let list = self.active_list();
         if list.is_empty() {
             return;
@@ -414,11 +695,50 @@ impl RustyPlayApp {
         self.open_media(prev, false);
     }
 
-    fn current_secs(&self) -> f64 {
+    pub(crate) fn current_secs(&self) -> f64 {
+        if let Some((target, at)) = self.last_seek_hold {
+            if at.elapsed() < Duration::from_millis(550) {
+                return (target + at.elapsed().as_secs_f64() * self.speed)
+                    .clamp(0.0, self.info.duration.max(target));
+            }
+        }
         (self.engine.shared.position_ms.load(Ordering::Relaxed) as f64) / 1000.0
     }
 
-    fn open_file_dialog(&mut self) {
+    pub(crate) fn toggle_current_favorite(&mut self) {
+        let Some(ref p) = self.current_path else {
+            return;
+        };
+        let s = p.to_string_lossy().to_string();
+        if let Some(pos) = self.config.favorites.iter().position(|x| x == &s) {
+            self.config.favorites.remove(pos);
+        } else {
+            self.config.favorites.push(s);
+        }
+        let _ = self.config.save();
+    }
+
+    pub(crate) fn toggle_current_bookmark(&mut self) {
+        let Some(ref p) = self.current_path else {
+            return;
+        };
+        let s = p.to_string_lossy().to_string();
+        if let Some(pos) = self.config.bookmarks.iter().position(|x| x == &s) {
+            self.config.bookmarks.remove(pos);
+        } else {
+            self.config.bookmarks.push(s);
+        }
+        let _ = self.config.save();
+    }
+
+    pub(crate) fn take_snapshot(&mut self) {
+        let dir = snapshots_dir();
+        if let Ok(path) = self.engine.save_snapshot(&dir) {
+            self.status_text = format!("Captura guardada: {}", path.display());
+        }
+    }
+
+    pub(crate) fn open_file_dialog(&mut self) {
         if let Some(file) = rfd::FileDialog::new()
             .add_filter(
                 "Multimedia",
@@ -434,2906 +754,186 @@ impl RustyPlayApp {
         }
     }
 
-    fn glass_panel_rgba(&self, base_rgb: u32, max_alpha: u8) -> gpui::Rgba {
-        let alpha = if self.config.bg_style == "opaque" {
-            0xff
-        } else {
-            ((self.config.glass_opacity as u32 * max_alpha as u32) / 100).clamp(8, 220) as u8
-        };
-        rgba((base_rgb << 8) | (alpha as u32))
+    pub(crate) fn add_folder_dialog(&mut self) {
+        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+            let s = folder.to_string_lossy().to_string();
+            if !self
+                .config
+                .folders
+                .iter()
+                .any(|f| f.eq_ignore_ascii_case(&s))
+            {
+                self.config.folders.push(s);
+                let _ = self.config.save();
+                self.rescan_library();
+            }
+        }
     }
 
-    fn set_sort_mode(&mut self, mode: &str) {
-        self.config.sort_mode = mode.to_string();
-        sort_media_entries(&mut self.library, &self.config.sort_mode);
+    pub(crate) fn app_theme(&self) -> ThemeColors {
+        resolve_theme_custom(
+            &self.config.theme_mode,
+            self.config.accent_color,
+            self.config.bg_color,
+            &self.config.bg_style,
+            self.config.glass_opacity,
+        )
+    }
+
+    pub(crate) fn save_window_state(&mut self, window: &Window) {
+        let is_max = window.is_maximized();
+        let b = window.bounds();
+        self.config.window_maximized = is_max;
+        if !is_max && !window.is_fullscreen() {
+            let w: f32 = b.size.width.into();
+            let h: f32 = b.size.height.into();
+            if w >= 600.0 && h >= 400.0 {
+                self.config.window_x = Some(b.origin.x.into());
+                self.config.window_y = Some(b.origin.y.into());
+                self.config.window_w = w;
+                self.config.window_h = h;
+            }
+        }
         let _ = self.config.save();
     }
 
-    fn set_grid_size(&mut self, size: &str) {
-        self.config.grid_size = size.to_string();
-        let _ = self.config.save();
-    }
-
-    fn nav_item(
+    pub(crate) fn render_window_controls(
         &self,
-        id: &'static str,
-        label: &'static str,
-        icon: &'static str,
-        target: NavSection,
-        expanded: bool,
-        cx: &mut Context<Self>,
+        prefix: &'static str,
+        icon_color: gpui::Rgba,
+        hover_bg: gpui::Rgba,
+        window: &Window,
+        _cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let active = self.section == target;
-        div()
-            .id(id)
-            .cursor_pointer()
-            .h(px(36.0))
-            .px(px(if expanded { 10.0 } else { 0.0 }))
-            .rounded_lg()
-            .bg(rgba(if active { 0xffffff1c } else { 0x00000000 }))
-            .border_l_2()
-            .border_color(rgba(if active { 0xa5b4fcff } else { 0x00000000 }))
-            .flex()
-            .items_center()
-            .when(!expanded, |d| d.justify_center())
-            .gap_3()
-            .text_xs()
-            .font_weight(if active {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(rgb(if active { 0xffffff } else { 0xcbd5e1 }))
-            .hover(|h| h.bg(rgba(0xffffff14)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.section = target;
-                this.search_focused = false;
-                this.hex_input_focused = false;
-                cx.notify();
-            }))
-            .child(svg().path(icon).size(px(16.0)).text_color(rgb(if active {
-                0xa5b4fc
-            } else {
-                0x94a3b8
-            })))
-            .when(expanded, |d| d.child(label))
-    }
-
-    fn icon_btn(
-        &self,
-        id: &'static str,
-        icon: &'static str,
-        active: bool,
-    ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .cursor_pointer()
-            .size(px(30.0))
-            .rounded_lg()
-            .bg(rgba(if active { 0xa5b4fc33 } else { 0x00000000 }))
-            .flex()
-            .items_center()
-            .justify_center()
-            .hover(|h| h.bg(rgba(0xffffff1a)))
-            .active(|a| a.bg(rgba(0xffffff2a)))
-            .child(
-                svg()
-                    .path(icon)
-                    .size(px(14.0))
-                    .text_color(rgb(if active { 0xa5b4fc } else { 0xe2e8f0 })),
-            )
-    }
-
-    fn render_window_controls(&self, prefix: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_max = window.is_maximized();
         div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_0p5()
             .child(
                 div()
                     .id(SharedString::from(format!("{prefix}-min")))
+                    .window_control_area(WindowControlArea::Min)
                     .cursor_pointer()
-                    .w(px(32.0))
+                    .w(px(30.0))
                     .h(px(26.0))
                     .rounded_md()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .hover(|h| h.bg(rgba(0xffffff1a)))
-                    .on_click(|_, window, _| {
-                        window.minimize_window();
-                    })
+                    .hover(move |h| h.bg(hover_bg))
                     .child(
                         svg()
                             .path("icons/minimize.svg")
-                            .size(px(13.0))
-                            .text_color(rgb(0xcbd5e1)),
+                            .size(px(12.0))
+                            .text_color(icon_color),
                     ),
             )
             .child(
                 div()
                     .id(SharedString::from(format!("{prefix}-max")))
+                    .window_control_area(WindowControlArea::Max)
                     .cursor_pointer()
-                    .w(px(32.0))
+                    .w(px(30.0))
                     .h(px(26.0))
                     .rounded_md()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .hover(|h| h.bg(rgba(0xffffff1a)))
-                    .on_click(|_, window, _| {
-                        window.zoom_window();
-                    })
+                    .hover(move |h| h.bg(hover_bg))
                     .child(
                         svg()
-                            .path("icons/maximize.svg")
-                            .size(px(13.0))
-                            .text_color(rgb(0xcbd5e1)),
+                            .path(if is_max {
+                                "icons/restore.svg"
+                            } else {
+                                "icons/maximize.svg"
+                            })
+                            .size(px(12.0))
+                            .text_color(icon_color),
                     ),
             )
             .child(
                 div()
                     .id(SharedString::from(format!("{prefix}-close")))
+                    .window_control_area(WindowControlArea::Close)
                     .cursor_pointer()
-                    .w(px(32.0))
+                    .w(px(30.0))
                     .h(px(26.0))
                     .rounded_md()
                     .flex()
                     .items_center()
                     .justify_center()
                     .hover(|h| h.bg(rgba(0xef4444cc)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.engine.stop();
-                        cx.quit();
-                    }))
                     .child(
                         svg()
                             .path("icons/close.svg")
-                            .size(px(13.0))
-                            .text_color(rgb(0xe2e8f0)),
+                            .size(px(12.0))
+                            .text_color(icon_color),
                     ),
             )
-    }
-
-    fn render_custom_titlebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .h(px(38.0))
-            .w_full()
-            .flex_shrink_0()
-            .px_3()
-            .bg(self.glass_panel_rgba(0x090c14, 0x58))
-            .border_b_1()
-            .border_color(rgba(0xffffff10))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex_1()
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag)
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .child(
-                        img("icons/app_icon.png")
-                            .size(px(20.0))
-                            .rounded_sm()
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xf1f5f9))
-                            .child("KinoPlay"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(rgb(0x94a3b8))
-                            .child(format!("· {}", self.status_text)),
-                    ),
-            )
-            .child(self.render_window_controls("win", cx))
-    }
-
-    fn render_mini_player(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let cur_secs = self.current_secs();
-        let dur_secs = self.info.duration.max(0.01);
-        let pct = (cur_secs / dur_secs).clamp(0.0, 1.0) as f32;
-        let vol_pct = if self.muted { 0.0 } else { self.volume };
-
-        let cur_entry = self
-            .current_path
-            .as_ref()
-            .and_then(|cp| self.library.iter().find(|m| &m.path == cp));
-        let cur_thumb = cur_entry.and_then(|m| m.thumb_path.clone());
-        let is_audio = cur_entry.map(|m| m.is_audio).unwrap_or(false);
-
-        let title = self
-            .current_path
-            .as_ref()
-            .and_then(|p| p.file_name().and_then(|n| n.to_str()))
-            .unwrap_or("Sin reproduccion activa")
-            .to_string();
-
-        div()
-            .id("player-controls-bar")
-            .w_full()
-            .px_3()
-            .py_2()
-            .rounded_xl()
-            .bg(self.glass_panel_rgba(0x111522, 0xb8))
-            .border_1()
-            .border_color(rgba(0xffffff1a))
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .child(
-                div()
-                    .id("mini-seek-bar")
-                    .w_full()
-                    .h(px(6.0))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            let win_w = window.bounds().size.width.to_f64() as f32;
-                            let track_w = (win_w - 56.0).max(200.0);
-                            let x = (ev.position.x.to_f64() as f32 - 28.0).clamp(0.0, track_w);
-                            let target = (x / track_w) as f64 * this.info.duration;
-                            this.seek_to(target);
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(3.0))
-                            .rounded_full()
-                            .bg(rgba(0xffffff22))
-                            .child(
-                                div()
-                                    .w(px((pct * 960.0).max(4.0)))
-                                    .h_full()
-                                    .rounded_full()
-                                    .bg(rgb(0xa5b4fc)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .w(px(44.0))
-                                    .h(px(30.0))
-                                    .flex_shrink_0()
-                                    .rounded_md()
-                                    .overflow_hidden()
-                                    .bg(rgba(0xffffff10))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .children(if let Some(tp) = cur_thumb {
-                                        vec![img(tp)
-                                            .size_full()
-                                            .object_fit(ObjectFit::Cover)
-                                            .into_any_element()]
-                                    } else {
-                                        vec![svg()
-                                            .path(if is_audio {
-                                                "icons/music.svg"
-                                            } else {
-                                                "icons/video.svg"
-                                            })
-                                            .size(px(14.0))
-                                            .text_color(rgb(0xa5b4fc))
-                                            .into_any_element()]
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(0xf1f5f9))
-                                            .child(truncate_name(&title, 48)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(rgb(0x94a3b8))
-                                            .child(format!(
-                                                "{} / {}",
-                                                format_time(cur_secs),
-                                                format_time(self.info.duration)
-                                            )),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                self.icon_btn("mini-prev", "icons/prev.svg", false)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.play_prev();
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                self.icon_btn(
-                                    "mini-play",
-                                    if self.paused {
-                                        "icons/play.svg"
-                                    } else {
-                                        "icons/pause.svg"
-                                    },
-                                    !self.paused,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_pause();
-                                    cx.notify();
-                                })),
-                            )
-                            .child(
-                                self.icon_btn("mini-next", "icons/next.svg", false)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.play_next();
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                self.icon_btn(
-                                    "mini-mute",
-                                    if self.muted {
-                                        "icons/mute.svg"
-                                    } else {
-                                        "icons/volume.svg"
-                                    },
-                                    self.muted,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_mute();
-                                    cx.notify();
-                                })),
-                            )
-                            .child(
-                                div()
-                                    .w(px(48.0))
-                                    .h(px(4.0))
-                                    .rounded_full()
-                                    .bg(rgba(0xffffff26))
-                                    .child(
-                                        div()
-                                            .w(px((vol_pct * 48.0).max(3.0)))
-                                            .h_full()
-                                            .rounded_full()
-                                            .bg(rgb(0xa5b4fc)),
-                                    ),
-                            )
-                            .child(
-                                self.icon_btn("mini-expand", "icons/chevron-up.svg", false)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.current_path.is_some() {
-                                            this.mode = ViewMode::Player;
-                                            this.last_mouse_move = Instant::now();
-                                            this.controls_visible = true;
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                            .child(
-                                self.icon_btn("mini-stop", "icons/close.svg", false)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.stop_playback();
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            )
-    }
-
-    fn render_player_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let cur_secs = self.current_secs();
-        let dur_secs = self.info.duration.max(0.01);
-        let pct = (cur_secs / dur_secs).clamp(0.0, 1.0) as f32;
-        let vol_pct = if self.muted { 0.0 } else { self.volume };
-
-        div()
-            .id("player-controls-bar")
-            .w_full()
-            .px_4()
-            .py_3()
-            .rounded_xl()
-            .bg(rgba(0x0b0d14d8))
-            .border_1()
-            .border_color(rgba(0xffffff18))
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|_, _, _, cx| {
-                cx.stop_propagation();
-            }))
-            .on_click(cx.listener(|_, _, _, cx| {
-                cx.stop_propagation();
-            }))
-            .child(
-                div()
-                    .id("seek-bar-area")
-                    .w_full()
-                    .h(px(12.0))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            let win_w = window.bounds().size.width.to_f64() as f32;
-                            let track_w = (win_w - 64.0).max(200.0);
-                            let x = (ev.position.x.to_f64() as f32 - 32.0).clamp(0.0, track_w);
-                            let target = (x / track_w) as f64 * this.info.duration;
-                            this.seek_to(target);
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(4.0))
-                            .rounded_full()
-                            .bg(rgba(0xffffff28))
-                            .flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .w(gpui::relative(pct.clamp(0.0, 1.0)))
-                                    .h_full()
-                                    .rounded_full()
-                                    .bg(rgb(0xa5b4fc)),
-                            )
-                            .child(
-                                div()
-                                    .size(px(10.0))
-                                    .flex_shrink_0()
-                                    .rounded_full()
-                                    .bg(rgb(0xc7d2fe))
-                                    .border_2()
-                                    .border_color(rgb(0x4f46e5)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                self.icon_btn(
-                                    "ctrl-play",
-                                    if self.paused {
-                                        "icons/play.svg"
-                                    } else {
-                                        "icons/pause.svg"
-                                    },
-                                    !self.paused,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_pause();
-                                    cx.notify();
-                                })),
-                            )
-                            .child(
-                                self.icon_btn("ctrl-prev", "icons/prev.svg", false)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.play_prev();
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                self.icon_btn("ctrl-next", "icons/next.svg", false)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.play_next();
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .pl_2()
-                                    .text_xs()
-                                    .text_color(rgb(0xcbd5e1))
-                                    .child(format!(
-                                        "{} / {}",
-                                        format_time(cur_secs),
-                                        format_time(self.info.duration)
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                self.icon_btn(
-                                    "ctrl-mute",
-                                    if self.muted {
-                                        "icons/mute.svg"
-                                    } else {
-                                        "icons/volume.svg"
-                                    },
-                                    self.muted,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.toggle_mute();
-                                    cx.notify();
-                                })),
-                            )
-                            .child(
-                                div()
-                                    .id("vol-slider")
-                                    .w(px(72.0))
-                                    .h(px(14.0))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                                            let win_w =
-                                                window.bounds().size.width.to_f64() as f32;
-                                            let slider_start = win_w - 285.0;
-                                            let ratio = ((ev.position.x.to_f64() as f32
-                                                - slider_start)
-                                                / 72.0)
-                                                .clamp(0.0, 1.0);
-                                            this.set_volume(ratio);
-                                            cx.notify();
-                                        }),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .h(px(4.0))
-                                            .rounded_full()
-                                            .bg(rgba(0xffffff28))
-                                            .child(
-                                                div()
-                                                    .w(px((vol_pct * 72.0).max(4.0)))
-                                                    .h_full()
-                                                    .rounded_full()
-                                                    .bg(rgb(0xa5b4fc)),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("ctrl-speed")
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(rgba(0xffffff12))
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xe2e8f0))
-                                    .hover(|h| h.bg(rgba(0xffffff24)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_speed();
-                                        cx.notify();
-                                    }))
-                                    .child(format!("{}x", self.speed)),
-                            )
-                            .child(
-                                self.icon_btn("ctrl-loop", "icons/repeat.svg", self.loop_video)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.loop_video = !this.loop_video;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                self.icon_btn("ctrl-info", "icons/info.svg", self.show_properties)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_properties = !this.show_properties;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                self.icon_btn("ctrl-snap", "icons/camera.svg", false)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let _ = this
-                                            .engine
-                                            .save_snapshot(&snapshots_dir());
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                self.icon_btn("ctrl-full", "icons/fullscreen.svg", false)
-                                    .on_click(|_, window, _| {
-                                        window.toggle_fullscreen();
-                                    }),
-                            ),
-                    ),
-            )
-    }
-
-    fn render_properties_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let name = self
-            .current_path
-            .as_ref()
-            .and_then(|p| p.file_name().and_then(|n| n.to_str()))
-            .unwrap_or("Sin archivo")
-            .to_string();
-        let full = self
-            .current_path
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "-".into());
-
-        div()
-            .absolute()
-            .top(px(56.0))
-            .right(px(20.0))
-            .w(px(320.0))
-            .p_4()
-            .rounded_xl()
-            .bg(rgba(0x161925ee))
-            .border_1()
-            .border_color(rgba(0xa5b4fc55))
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0xf8fafc))
-                            .child("Propiedades del archivo"),
-                    )
-                    .child(
-                        div()
-                            .id("close-props")
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(rgb(0xa5b4fc))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_properties = false;
-                                cx.notify();
-                            }))
-                            .child("Cerrar"),
-                    ),
-            )
-            .child(prop_row("Archivo", name))
-            .child(prop_row(
-                "Resolucion",
-                format!("{} x {}", self.info.width, self.info.height),
-            ))
-            .child(prop_row("Codec", self.info.codec.clone()))
-            .child(prop_row("FPS", format!("{:.2}", self.info.fps)))
-            .child(prop_row("Duracion", format_time(self.info.duration)))
-            .child(prop_row("Tamano", format!("{:.2} MB", self.info.size_mb)))
-            .child(prop_row("Ruta", full))
-    }
-
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let search_placeholder = if self.search_query.is_empty() {
-            if self.search_focused {
-                "Escribe para buscar..."
-            } else {
-                "Buscar por nombre..."
-            }
-        } else {
-            self.search_query.as_str()
-        };
-
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .pb_1()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("search-box")
-                            .cursor_text()
-                            .w(px(210.0))
-                            .h(px(30.0))
-                            .px_2p5()
-                            .rounded_lg()
-                            .bg(self.glass_panel_rgba(0x161b28, 0x70))
-                            .border_1()
-                            .border_color(rgba(if self.search_focused {
-                                0xa5b4fcbb
-                            } else {
-                                0xffffff1a
-                            }))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.search_focused = true;
-                                this.hex_input_focused = false;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(
-                                        svg()
-                                            .path("icons/search.svg")
-                                            .size(px(13.0))
-                                            .text_color(rgb(0x94a3b8)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(if self.search_query.is_empty() {
-                                                0x64748b
-                                            } else {
-                                                0xf1f5f9
-                                            }))
-                                            .child(truncate_name(search_placeholder, 22)),
-                                    ),
-                            )
-                            .when(!self.search_query.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .id("search-clear")
-                                        .cursor_pointer()
-                                        .size(px(18.0))
-                                        .rounded_sm()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .hover(|h| h.bg(rgba(0xffffff20)))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.search_query.clear();
-                                            cx.notify();
-                                        }))
-                                        .child(
-                                            svg()
-                                                .path("icons/close.svg")
-                                                .size(px(10.0))
-                                                .text_color(rgb(0x94a3b8)),
-                                        ),
-                                )
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded_lg()
-                            .bg(self.glass_panel_rgba(0x161b28, 0x60))
-                            .border_1()
-                            .border_color(rgba(0xffffff14))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                svg()
-                                    .path("icons/sort.svg")
-                                    .size(px(12.0))
-                                    .text_color(rgb(0x94a3b8)),
-                            )
-                            .child(self.sort_pill("sort-dd", "Fecha ↓", "date_desc", cx))
-                            .child(self.sort_pill("sort-da", "Fecha ↑", "date_asc", cx))
-                            .child(self.sort_pill("sort-na", "Nombre", "name_asc", cx))
-                            .child(self.sort_pill("sort-sd", "Tamano", "size_desc", cx)),
-                    )
-                    .child(
-                        div()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded_lg()
-                            .bg(self.glass_panel_rgba(0x161b28, 0x60))
-                            .border_1()
-                            .border_color(rgba(0xffffff14))
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                svg()
-                                    .path("icons/grid.svg")
-                                    .size(px(12.0))
-                                    .text_color(rgb(0x94a3b8)),
-                            )
-                            .child(self.grid_pill("grd-c", "S", "compact", cx))
-                            .child(self.grid_pill("grd-m", "M", "medium", cx))
-                            .child(self.grid_pill("grd-l", "L", "large", cx)),
-                    )
-                    .child(
-                        self.icon_btn("toolbar-rescan", "icons/refresh.svg", false)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.rescan_library();
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("toolbar-open-btn")
-                            .cursor_pointer()
-                            .h(px(30.0))
-                            .px_2p5()
-                            .rounded_lg()
-                            .bg(rgba(0xa5b4fc2a))
-                            .border_1()
-                            .border_color(rgba(0xa5b4fc55))
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(0xe0e7ff))
-                            .hover(|h| h.bg(rgba(0xa5b4fc44)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.search_focused = false;
-                                this.open_file_dialog();
-                                cx.notify();
-                            }))
-                            .child(
-                                svg()
-                                    .path("icons/plus.svg")
-                                    .size(px(12.0))
-                                    .text_color(rgb(0xe0e7ff)),
-                            )
-                            .child("Abrir"),
-                    ),
-            )
-    }
-
-    fn sort_pill(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        mode: &'static str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let active = self.config.sort_mode == mode;
-        div()
-            .id(id)
-            .cursor_pointer()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgba(if active { 0xa5b4fc30 } else { 0x00000000 }))
-            .text_size(px(11.0))
-            .font_weight(if active {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(rgb(if active { 0xe0e7ff } else { 0x94a3b8 }))
-            .hover(|h| h.bg(rgba(0xffffff14)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_sort_mode(mode);
-                this.search_focused = false;
-                cx.notify();
-            }))
-            .child(label)
-    }
-
-    fn grid_pill(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        size: &'static str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let active = self.config.grid_size == size;
-        div()
-            .id(id)
-            .cursor_pointer()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgba(if active { 0xa5b4fc30 } else { 0x00000000 }))
-            .text_size(px(11.0))
-            .font_weight(if active {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(rgb(if active { 0xe0e7ff } else { 0x94a3b8 }))
-            .hover(|h| h.bg(rgba(0xffffff14)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_grid_size(size);
-                this.search_focused = false;
-                cx.notify();
-            }))
-            .child(label)
-    }
-
-    fn render_media_card(
-        &self,
-        idx: usize,
-        item: &MediaEntry,
-        card_w: f32,
-        card_h: f32,
-        thumb_h: f32,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let max_chars = ((card_w - 42.0) / 6.8).floor().max(12.0) as usize;
-        let p_click = item.path.clone();
-        let p_info = item.path.clone();
-        let thumb = item.thumb_path.clone();
-        let is_audio = item.is_audio;
-        let is_playing = self.current_path.as_ref() == Some(&item.path);
-        let display_name = truncate_name(&item.name, max_chars);
-
-        div()
-            .id(SharedString::from(format!("card-{idx}")))
-            .w(px(card_w))
-            .h(px(card_h))
-            .flex_shrink_0()
-            .overflow_hidden()
-            .cursor_pointer()
-            .rounded_xl()
-            .bg(self.glass_panel_rgba(0x161b28, 0x56))
-            .border_1()
-            .border_color(rgba(if is_playing {
-                0xa5b4fcaa
-            } else {
-                0xffffff16
-            }))
-            .p_2()
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap_1p5()
-            .hover(|h| {
-                h.bg(self.glass_panel_rgba(0x1e2538, 0x72))
-                    .border_color(rgba(0xa5b4fc77))
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.search_focused = false;
-                this.open_media(p_click.clone(), true);
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(thumb_h))
-                    .flex_shrink_0()
-                    .rounded_lg()
-                    .overflow_hidden()
-                    .bg(rgba(0x00000044))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(if let Some(tp) = thumb {
-                        vec![img(tp)
-                            .size_full()
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()]
-                    } else {
-                        vec![svg()
-                            .path(if is_audio {
-                                "icons/music.svg"
-                            } else {
-                                "icons/video.svg"
-                            })
-                            .size(px(26.0))
-                            .text_color(rgb(if is_audio { 0xa5b4fc } else { 0x94a3b8 }))
-                            .into_any_element()]
-                    }),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(0xf1f5f9))
-                                    .child(display_name),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("card-info-{idx}")))
-                                    .size(px(22.0))
-                                    .flex_shrink_0()
-                                    .rounded_md()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(|h| h.bg(rgba(0xffffff22)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Ok(inf) = probe_media(&p_info) {
-                                            this.info = inf;
-                                            this.current_path = Some(p_info.clone());
-                                            this.show_properties = true;
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("icons/info.svg")
-                                            .size(px(12.0))
-                                            .text_color(rgb(0x94a3b8)),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(10.5))
-                            .text_color(rgb(0x94a3b8))
-                            .child(format!("{:.1} MB", item.size_mb))
-                            .child(if is_audio { "Audio" } else { "Video" }),
-                    ),
-            )
-    }
-
-    fn render_queue_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .pb_6()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0x94a3b8))
-                            .child(format!("{} elementos en cola", self.queue.len())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("q-load-lib")
-                                    .cursor_pointer()
-                                    .px_2p5()
-                                    .py_1p5()
-                                    .rounded_lg()
-                                    .bg(rgba(0xa5b4fc28))
-                                    .text_xs()
-                                    .text_color(rgb(0xe0e7ff))
-                                    .hover(|h| h.bg(rgba(0xa5b4fc44)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.queue = this.library.iter().take(40).cloned().collect();
-                                        cx.notify();
-                                    }))
-                                    .child("Cargar biblioteca"),
-                            )
-                            .child(
-                                div()
-                                    .id("q-clear")
-                                    .cursor_pointer()
-                                    .px_2p5()
-                                    .py_1p5()
-                                    .rounded_lg()
-                                    .bg(rgba(0xef444428))
-                                    .text_xs()
-                                    .text_color(rgb(0xfecaca))
-                                    .hover(|h| h.bg(rgba(0xef444444)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.queue.clear();
-                                        cx.notify();
-                                    }))
-                                    .child("Limpiar cola"),
-                            ),
-                    ),
-            )
-            .children(if self.queue.is_empty() {
-                vec![div()
-                    .p_8()
-                    .rounded_xl()
-                    .bg(self.glass_panel_rgba(0x161b28, 0x50))
-                    .border_1()
-                    .border_color(rgba(0xffffff14))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .text_color(rgb(0x94a3b8))
-                    .child("La cola esta vacia. Reproduce un archivo o carga la biblioteca.")
-                    .into_any_element()]
-            } else {
-                self.queue
-                    .iter()
-                    .enumerate()
-                    .map(|(i, item)| {
-                        let active = self.current_path.as_ref() == Some(&item.path);
-                        let p_play = item.path.clone();
-                        let len = self.queue.len();
-                        div()
-                            .px_3()
-                            .py_2()
-                            .rounded_lg()
-                            .bg(self.glass_panel_rgba(
-                                if active { 0x222a42 } else { 0x161b28 },
-                                0x66,
-                            ))
-                            .border_1()
-                            .border_color(rgba(if active {
-                                0xa5b4fc88
-                            } else {
-                                0xffffff14
-                            }))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("q-play-{i}")))
-                                    .cursor_pointer()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2p5()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_media(p_play.clone(), true);
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path(if item.is_audio {
-                                                "icons/music.svg"
-                                            } else {
-                                                "icons/video.svg"
-                                            })
-                                            .size(px(14.0))
-                                            .text_color(rgb(if active {
-                                                0xa5b4fc
-                                            } else {
-                                                0x94a3b8
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(if active {
-                                                FontWeight::SEMIBOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .text_color(rgb(0xf1f5f9))
-                                            .child(truncate_name(&item.name, 56)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(rgb(0x94a3b8))
-                                            .pr_2()
-                                            .child(format!("{:.1} MB", item.size_mb)),
-                                    )
-                                    .when(i > 0, |d| {
-                                        d.child(
-                                            self.icon_btn(
-                                                if i % 2 == 0 { "q-up-e" } else { "q-up-o" },
-                                                "icons/chevron-up.svg",
-                                                false,
-                                            )
-                                            .id(SharedString::from(format!("q-up-{i}")))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if i > 0 && i < this.queue.len() {
-                                                    this.queue.swap(i, i - 1);
-                                                }
-                                                cx.notify();
-                                            })),
-                                        )
-                                    })
-                                    .when(i + 1 < len, |d| {
-                                        d.child(
-                                            self.icon_btn(
-                                                if i % 2 == 0 { "q-dn-e" } else { "q-dn-o" },
-                                                "icons/chevron-down.svg",
-                                                false,
-                                            )
-                                            .id(SharedString::from(format!("q-dn-{i}")))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if i + 1 < this.queue.len() {
-                                                    this.queue.swap(i, i + 1);
-                                                }
-                                                cx.notify();
-                                            })),
-                                        )
-                                    })
-                                    .child(
-                                        self.icon_btn(
-                                            if i % 2 == 0 { "q-rm-e" } else { "q-rm-o" },
-                                            "icons/trash.svg",
-                                            false,
-                                        )
-                                        .id(SharedString::from(format!("q-rm-{i}")))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if i < this.queue.len() {
-                                                this.queue.remove(i);
-                                            }
-                                            cx.notify();
-                                        })),
-                                    ),
-                            )
-                            .into_any_element()
-                    })
-                    .collect()
-            })
-    }
-
-    fn render_playlists_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("player-controls-bar")
-            .w_full()
-            .py_12()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .w(px(420.0))
-                    .p_8()
-                    .rounded_2xl()
-                    .bg(self.glass_panel_rgba(0x161b28, 0x62))
-                    .border_1()
-                    .border_color(rgba(0xffffff18))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_4()
-                    .child(
-                        div()
-                            .size(px(76.0))
-                            .rounded_full()
-                            .bg(rgba(0xa5b4fc1e))
-                            .border_1()
-                            .border_color(rgba(0xa5b4fc44))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                svg()
-                                    .path("icons/support.svg")
-                                    .size(px(36.0))
-                                    .text_color(rgb(0xa5b4fc)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0xf8fafc))
-                            .child("Playlists en desarrollo"),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0x94a3b8))
-                            .text_center()
-                            .child("Esta seccion estara disponible proximamente para crear y organizar tus listas de reproduccion."),
-                    )
-                    .child(
-                        div()
-                            .id("playlists-support-btn")
-                            .cursor_pointer()
-                            .px_4()
-                            .py_2()
-                            .rounded_lg()
-                            .bg(rgba(0xa5b4fc30))
-                            .border_1()
-                            .border_color(rgba(0xa5b4fc66))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xe0e7ff))
-                            .hover(|h| h.bg(rgba(0xa5b4fc48)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.support_thanked = true;
-                                this.show_support_dialog = true;
-                                this.status_text = "Gracias por apoyar KinoPlay!".into();
-                                cx.notify();
-                            }))
-                            .child(
-                                svg()
-                                    .path("icons/support.svg")
-                                    .size(px(14.0))
-                                    .text_color(rgb(0xe0e7ff)),
-                            )
-                            .child("Support"),
-                    )
-                    .when(self.support_thanked, |d| {
-                        d.child(
-                            div()
-                                .px_3()
-                                .py_1p5()
-                                .rounded_md()
-                                .bg(rgba(0xa5b4fc1a))
-                                .text_size(px(11.0))
-                                .text_color(rgb(0xc7d2fe))
-                                .child("Gracias por tu apoyo al desarrollo de KinoPlay."),
-                        )
-                    }),
-            )
-    }
-
-    fn render_settings_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let bg_options = [
-            ("blurred", "Blurred"),
-            ("transparent", "Transparent"),
-            ("mica", "Mica"),
-            ("opaque", "Solido"),
-        ];
-        let opacity_presets: [u8; 5] = [25, 45, 65, 85, 100];
-        let grid_options = [
-            ("compact", "Compacto"),
-            ("medium", "Medio"),
-            ("large", "Grande"),
-        ];
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .pb_6()
-            .child(
-                div()
-                    .p_4()
-                    .rounded_xl()
-                    .bg(self.glass_panel_rgba(0x161b28, 0x62))
-                    .border_1()
-                    .border_color(rgba(0xffffff16))
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xf8fafc))
-                            .child("Apariencia y Cristal"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0xcbd5e1))
-                                    .child("Estilo de fondo"),
-                            )
-                            .child(div().flex().items_center().gap_1p5().children(
-                                bg_options.into_iter().map(|(val, label)| {
-                                    let active = self.config.bg_style == val;
-                                    div()
-                                        .id(SharedString::from(format!("set-bg-{val}")))
-                                        .cursor_pointer()
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgba(if active { 0xa5b4fc38 } else { 0xffffff10 }))
-                                        .border_1()
-                                        .border_color(rgba(if active {
-                                            0xa5b4fc88
-                                        } else {
-                                            0xffffff14
-                                        }))
-                                        .text_xs()
-                                        .text_color(rgb(if active { 0xffffff } else { 0xcbd5e1 }))
-                                        .hover(|h| h.bg(rgba(0xffffff1e)))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.config.bg_style = val.to_string();
-                                            let _ = this.config.save();
-                                            cx.notify();
-                                        }))
-                                        .child(label)
-                                }),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div().text_xs().text_color(rgb(0xcbd5e1)).child(format!(
-                                    "Opacidad del cristal ({}%)",
-                                    self.config.glass_opacity
-                                )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .id("op-minus")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgba(0xffffff12))
-                                            .text_xs()
-                                            .hover(|h| h.bg(rgba(0xffffff22)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.glass_opacity =
-                                                    this.config.glass_opacity.saturating_sub(10).max(10);
-                                                let _ = this.config.save();
-                                                cx.notify();
-                                            }))
-                                            .child("-"),
-                                    )
-                                    .children(opacity_presets.into_iter().map(|pct| {
-                                        let active = self.config.glass_opacity == pct;
-                                        div()
-                                            .id(SharedString::from(format!("op-{pct}")))
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgba(if active { 0xa5b4fc38 } else { 0xffffff10 }))
-                                            .text_xs()
-                                            .text_color(rgb(if active { 0xffffff } else { 0xcbd5e1 }))
-                                            .hover(|h| h.bg(rgba(0xffffff1e)))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.config.glass_opacity = pct;
-                                                let _ = this.config.save();
-                                                cx.notify();
-                                            }))
-                                            .child(format!("{pct}%"))
-                                    }))
-                                    .child(
-                                        div()
-                                            .id("op-plus")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgba(0xffffff12))
-                                            .text_xs()
-                                            .hover(|h| h.bg(rgba(0xffffff22)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.glass_opacity =
-                                                    (this.config.glass_opacity + 10).min(100);
-                                                let _ = this.config.save();
-                                                cx.notify();
-                                            }))
-                                            .child("+"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0xcbd5e1))
-                                    .child("Barra lateral"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .child(
-                                        div()
-                                            .id("sb-exp")
-                                            .cursor_pointer()
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgba(if self.config.sidebar_expanded {
-                                                0xa5b4fc38
-                                            } else {
-                                                0xffffff10
-                                            }))
-                                            .text_xs()
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.sidebar_expanded = true;
-                                                let _ = this.config.save();
-                                                cx.notify();
-                                            }))
-                                            .child("Expandida"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("sb-col")
-                                            .cursor_pointer()
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgba(if !self.config.sidebar_expanded {
-                                                0xa5b4fc38
-                                            } else {
-                                                0xffffff10
-                                            }))
-                                            .text_xs()
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.sidebar_expanded = false;
-                                                let _ = this.config.save();
-                                                cx.notify();
-                                            }))
-                                            .child("Compacta (iconos)"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0xcbd5e1))
-                                    .child("Tamano de tarjetas"),
-                            )
-                            .child(div().flex().items_center().gap_1p5().children(
-                                grid_options.into_iter().map(|(val, label)| {
-                                    let active = self.config.grid_size == val;
-                                    div()
-                                        .id(SharedString::from(format!("set-grd-{val}")))
-                                        .cursor_pointer()
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgba(if active { 0xa5b4fc38 } else { 0xffffff10 }))
-                                        .text_xs()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.set_grid_size(val);
-                                            cx.notify();
-                                        }))
-                                        .child(label)
-                                }),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0xcbd5e1))
-                                    .child("Color solido"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .children(
-                                        [
-                                            0x12151e_u32,
-                                            0x0b0d14,
-                                            0x0f172a,
-                                            0x1a1625,
-                                            0x101f1c,
-                                            0x241418,
-                                            0x1e2430,
-                                        ]
-                                        .into_iter()
-                                        .enumerate()
-                                        .map(|(si, col)| {
-                                            let active = self.config.solid_color == col;
-                                            div()
-                                                .id(SharedString::from(format!("solid-sw-{si}")))
-                                                .cursor_pointer()
-                                                .size(px(22.0))
-                                                .rounded_full()
-                                                .bg(rgb(col))
-                                                .border_2()
-                                                .border_color(rgba(if active {
-                                                    0xa5b4fcff
-                                                } else {
-                                                    0xffffff28
-                                                }))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.config.solid_color = col;
-                                                    this.hex_input = format!("{col:06x}");
-                                                    this.hex_input_focused = false;
-                                                    let _ = this.config.save();
-                                                    cx.notify();
-                                                }))
-                                        }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("solid-hex-input")
-                                            .cursor_text()
-                                            .w(px(86.0))
-                                            .h(px(26.0))
-                                            .px_2()
-                                            .rounded_md()
-                                            .bg(rgba(0x00000044))
-                                            .border_1()
-                                            .border_color(rgba(if self.hex_input_focused {
-                                                0xa5b4fcbb
-                                            } else {
-                                                0xffffff22
-                                            }))
-                                            .flex()
-                                            .items_center()
-                                            .text_xs()
-                                            .text_color(rgb(0xf1f5f9))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.hex_input_focused = true;
-                                                this.search_focused = false;
-                                                cx.notify();
-                                            }))
-                                            .child(format!("#{}", self.hex_input)),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("solid-hex-apply")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(rgba(0xa5b4fc28))
-                                            .text_size(px(11.0))
-                                            .text_color(rgb(0xe0e7ff))
-                                            .hover(|h| h.bg(rgba(0xa5b4fc44)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Ok(parsed) =
-                                                    u32::from_str_radix(this.hex_input.trim(), 16)
-                                                {
-                                                    this.config.solid_color = parsed & 0xffffff;
-                                                    let _ = this.config.save();
-                                                    this.hex_input_focused = false;
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child("Aplicar"),
-                                    ),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .p_4()
-                    .rounded_xl()
-                    .bg(self.glass_panel_rgba(0x161b28, 0x62))
-                    .border_1()
-                    .border_color(rgba(0xffffff16))
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xf8fafc))
-                                    .child("Carpetas de biblioteca"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .id("add-folder-btn")
-                                            .cursor_pointer()
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .rounded_lg()
-                                            .bg(rgba(0xa5b4fc28))
-                                            .border_1()
-                                            .border_color(rgba(0xa5b4fc55))
-                                            .flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .text_xs()
-                                            .text_color(rgb(0xe0e7ff))
-                                            .hover(|h| h.bg(rgba(0xa5b4fc40)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(folder) =
-                                                    rfd::FileDialog::new().pick_folder()
-                                                {
-                                                    let s = folder.display().to_string();
-                                                    if !this.config.folders.contains(&s) {
-                                                        this.config.folders.push(s);
-                                                        let _ = this.config.save();
-                                                        this.rescan_library();
-                                                    }
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                svg()
-                                                    .path("icons/plus.svg")
-                                                    .size(px(12.0))
-                                                    .text_color(rgb(0xe0e7ff)),
-                                            )
-                                            .child("Agregar carpeta"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("rescan-btn")
-                                            .cursor_pointer()
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .rounded_lg()
-                                            .bg(rgba(0xffffff14))
-                                            .flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .text_xs()
-                                            .text_color(rgb(0xf1f5f9))
-                                            .hover(|h| h.bg(rgba(0xffffff24)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.rescan_library();
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                svg()
-                                                    .path("icons/refresh.svg")
-                                                    .size(px(12.0))
-                                                    .text_color(rgb(0xe2e8f0)),
-                                            )
-                                            .child("Reescanear"),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(rgb(0x94a3b8))
-                            .child("Carpetas del sistema incluidas: Musica, Videos, Descargas"),
-                    )
-                    .children(if self.config.folders.is_empty() {
-                        vec![div()
-                            .text_xs()
-                            .text_color(rgb(0x64748b))
-                            .child("No hay carpetas personalizadas agregadas.")
-                            .into_any_element()]
-                    } else {
-                        self.config
-                            .folders
-                            .iter()
-                            .enumerate()
-                            .map(|(i, folder)| {
-                                div()
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_lg()
-                                    .bg(rgba(0xffffff0b))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(0xe2e8f0))
-                                            .child(folder.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("rm-folder-{i}")))
-                                            .cursor_pointer()
-                                            .size(px(24.0))
-                                            .rounded_md()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|h| h.bg(rgba(0xef444444)))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                if i < this.config.folders.len() {
-                                                    this.config.folders.remove(i);
-                                                    let _ = this.config.save();
-                                                    this.rescan_library();
-                                                }
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                svg()
-                                                    .path("icons/trash.svg")
-                                                    .size(px(13.0))
-                                                    .text_color(rgb(0xfca5a5)),
-                                            ),
-                                    )
-                                    .into_any_element()
-                            })
-                            .collect()
-                    }),
-            )
-            .child(
-                div()
-                    .p_4()
-                    .rounded_xl()
-                    .bg(self.glass_panel_rgba(0x161b28, 0x62))
-                    .border_1()
-                    .border_color(rgba(0xffffff16))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xf8fafc))
-                                    .child("Integracion con Windows / RustyFiles y Cache"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(0x94a3b8))
-                                    .child("Motor FFmpeg BGRA + Rodio Audio · Configuracion en config.json"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("assoc-win-btn")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_lg()
-                                    .bg(rgba(0xa5b4fc28))
-                                    .border_1()
-                                    .border_color(rgba(0xa5b4fc55))
-                                    .text_xs()
-                                    .text_color(rgb(0xe0e7ff))
-                                    .hover(|h| h.bg(rgba(0xa5b4fc44)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        match register_windows_file_associations() {
-                                            Ok(()) => {
-                                                this.status_text =
-                                                    "Asociado con Windows / RustyFiles".into();
-                                            }
-                                            Err(e) => {
-                                                this.status_text =
-                                                    format!("Error al asociar: {e}");
-                                            }
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child("Asociar con RustyFiles / Windows"),
-                            )
-                            .child(
-                                div()
-                                    .id("clear-cache-btn")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py_1p5()
-                                    .rounded_lg()
-                                    .bg(rgba(0xef444428))
-                                    .border_1()
-                                    .border_color(rgba(0xef444455))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .text_xs()
-                                    .text_color(rgb(0xfecaca))
-                                    .hover(|h| h.bg(rgba(0xef444444)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        match clear_thumbnail_cache() {
-                                            Ok(removed) => {
-                                                for item in &mut this.library {
-                                                    item.thumb_path = None;
-                                                }
-                                                let (tx, rx) = channel();
-                                                Self::spawn_thumb_loader(&this.library, tx);
-                                                this.thumb_rx = rx;
-                                                this.status_text = format!(
-                                                    "Cache limpiado ({removed} miniaturas)"
-                                                );
-                                            }
-                                            Err(e) => {
-                                                this.status_text =
-                                                    format!("Error limpiando cache: {e}");
-                                            }
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("icons/trash.svg")
-                                            .size(px(13.0))
-                                            .text_color(rgb(0xfecaca)),
-                                    )
-                                    .child("Limpiar cache"),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .p_4()
-                    .rounded_xl()
-                    .bg(self.glass_panel_rgba(0x161b28, 0x62))
-                    .border_1()
-                    .border_color(rgba(0xffffff16))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xf8fafc))
-                            .child("Atajos de teclado"),
-                    )
-                    .child(prop_row("Espacio", "Reproducir / Pausar".into()))
-                    .child(prop_row("Izquierda / Derecha", "Retroceder / Avanzar 5s".into()))
-                    .child(prop_row("Arriba / Abajo", "Subir / Bajar volumen".into()))
-                    .child(prop_row("M", "Silenciar".into()))
-                    .child(prop_row("F", "Pantalla completa".into()))
-                    .child(prop_row("O", "Abrir archivo".into()))
-                    .child(prop_row("Esc", "Cerrar propiedades / Volver a biblioteca".into())),
-            )
-    }
-
-    fn render_library_grid(&self, avail_w: f32, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let query = self.search_query.trim().to_ascii_lowercase();
-        let filtered: Vec<(usize, &MediaEntry)> = self
-            .library
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| match self.section {
-                NavSection::Music => m.is_audio,
-                NavSection::Videos => !m.is_audio,
-                _ => true,
-            })
-            .filter(|(_, m)| query.is_empty() || m.name.to_ascii_lowercase().contains(&query))
-            .take(120)
-            .collect();
-
-        if filtered.is_empty() {
-            let empty_msg = if self.is_scanning && self.library.is_empty() {
-                "Cargando biblioteca..."
-            } else {
-                "No se encontraron archivos multimedia con estos filtros."
-            };
-            return vec![div()
-                .w_full()
-                .py_10()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .text_color(rgb(0x94a3b8))
-                .child(empty_msg)
-                .into_any_element()];
-        }
-
-        let (target_w, card_h, thumb_h) = match self.config.grid_size.as_str() {
-            "compact" => (155.0, 164.0, 90.0),
-            "large" => (235.0, 226.0, 142.0),
-            _ => (185.0, 192.0, 112.0),
-        };
-        let gap = 14.0;
-        let cols = ((avail_w + gap) / (target_w + gap)).floor().max(1.0);
-        let card_w = ((avail_w - gap * (cols - 1.0)) / cols).floor().max(120.0);
-
-        let mut groups: Vec<(String, Vec<(usize, &MediaEntry)>)> = Vec::new();
-        for (idx, item) in filtered {
-            let label = match self.config.sort_mode.as_str() {
-                "name_asc" => item.name_group().to_string(),
-                "size_desc" => item.size_group().to_string(),
-                _ => item.date_group(),
-            };
-            if let Some(last) = groups.last_mut() {
-                if last.0 == label {
-                    last.1.push((idx, item));
-                    continue;
-                }
-            }
-            groups.push((label, vec![(idx, item)]));
-        }
-
-        groups
-            .into_iter()
-            .map(|(label, items)| {
-                let count = items.len();
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_2p5()
-                    .pb_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xe2e8f0))
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded_full()
-                                    .bg(rgba(0xffffff14))
-                                    .text_size(px(10.0))
-                                    .text_color(rgb(0x94a3b8))
-                                    .child(format!("{count}")),
-                            )
-                            .child(div().flex_1().h(px(1.0)).bg(rgba(0xffffff12))),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_wrap()
-                            .items_start()
-                            .gap(px(gap))
-                            .children(items.into_iter().map(|(idx, item)| {
-                                self.render_media_card(idx, item, card_w, card_h, thumb_h, cx)
-                                    .into_any_element()
-                            })),
-                    )
-                    .into_any_element()
-            })
-            .collect()
-    }
-
-    fn render_library_mode(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let expanded = self.config.sidebar_expanded;
-        let sidebar_w = if expanded { 200.0 } else { 58.0 };
-        let viewport_w = (window.viewport_size().width.to_f64() as f32).max(600.0);
-        let avail_w = (viewport_w - sidebar_w - 54.0).max(240.0);
-
-        let section_title = match self.section {
-            NavSection::Home => "Inicio",
-            NavSection::Music => "Musica",
-            NavSection::Videos => "Videos",
-            NavSection::Queue => "Cola de reproduccion",
-            NavSection::Playlists => "Playlists",
-            NavSection::Settings => "Configuracion",
-        };
-
-        let show_toolbar = matches!(
-            self.section,
-            NavSection::Home | NavSection::Music | NavSection::Videos
-        );
-
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(if self.config.bg_style == "opaque" {
-                rgba((self.config.solid_color << 8) | 0xff)
-            } else {
-                self.glass_panel_rgba(0x0d1018, 0x56)
-            })
-            .child(self.render_custom_titlebar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(
-                        div()
-                            .w(px(sidebar_w))
-                            .flex_shrink_0()
-                            .h_full()
-                            .bg(self.glass_panel_rgba(0x0a0d14, 0x62))
-                            .border_r_1()
-                            .border_color(rgba(0xffffff12))
-                            .px(px(if expanded { 10.0 } else { 8.0 }))
-                            .py_3()
-                            .flex()
-                            .flex_col()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .when(expanded, |d| d.justify_between().px_1())
-                                            .when(!expanded, |d| d.justify_center())
-                                            .child(
-                                                div()
-                                                    .id("sidebar-toggle")
-                                                    .cursor_pointer()
-                                                    .size(px(30.0))
-                                                    .rounded_md()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .hover(|h| h.bg(rgba(0xffffff16)))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.config.sidebar_expanded =
-                                                            !this.config.sidebar_expanded;
-                                                        let _ = this.config.save();
-                                                        cx.notify();
-                                                    }))
-                                                    .child(
-                                                        svg()
-                                                            .path("icons/sidebar.svg")
-                                                            .size(px(15.0))
-                                                            .text_color(rgb(0xcbd5e1)),
-                                                    ),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1()
-                                            .child(self.nav_item(
-                                                "nav-home",
-                                                "Inicio",
-                                                "icons/home.svg",
-                                                NavSection::Home,
-                                                expanded,
-                                                cx,
-                                            ))
-                                            .child(self.nav_item(
-                                                "nav-music",
-                                                "Musica",
-                                                "icons/music.svg",
-                                                NavSection::Music,
-                                                expanded,
-                                                cx,
-                                            ))
-                                            .child(self.nav_item(
-                                                "nav-videos",
-                                                "Videos",
-                                                "icons/video.svg",
-                                                NavSection::Videos,
-                                                expanded,
-                                                cx,
-                                            ))
-                                            .child(self.nav_item(
-                                                "nav-queue",
-                                                "Cola",
-                                                "icons/playlist.svg",
-                                                NavSection::Queue,
-                                                expanded,
-                                                cx,
-                                            ))
-                                            .child(self.nav_item(
-                                                "nav-playlists",
-                                                "Playlists",
-                                                "icons/folder.svg",
-                                                NavSection::Playlists,
-                                                expanded,
-                                                cx,
-                                            )),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .id("nav-support")
-                                            .cursor_pointer()
-                                            .h(px(36.0))
-                                            .px(px(if expanded { 10.0 } else { 0.0 }))
-                                            .rounded_lg()
-                                            .bg(rgba(if self.show_support_dialog {
-                                                0xa5b4fc24
-                                            } else {
-                                                0x00000000
-                                            }))
-                                            .flex()
-                                            .items_center()
-                                            .when(!expanded, |d| d.justify_center())
-                                            .gap_3()
-                                            .text_xs()
-                                            .text_color(rgb(0xcbd5e1))
-                                            .hover(|h| h.bg(rgba(0xffffff14)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.show_support_dialog = true;
-                                                this.search_focused = false;
-                                                this.hex_input_focused = false;
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                svg()
-                                                    .path("icons/support.svg")
-                                                    .size(px(16.0))
-                                                    .text_color(rgb(0xf472b6)),
-                                            )
-                                            .when(expanded, |d| d.child("Apoyar")),
-                                    )
-                                    .child(self.nav_item(
-                                        "nav-settings",
-                                        "Configuracion",
-                                        "icons/settings.svg",
-                                        NavSection::Settings,
-                                        expanded,
-                                        cx,
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .p_5()
-                            .gap_3p5()
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(0xf8fafc))
-                                    .child(section_title),
-                            )
-                            .when(show_toolbar, |col| col.child(self.render_toolbar(cx)))
-                            .child(
-                                div()
-                                    .id("grid-scroll")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_3()
-                                    .children(match self.section {
-                                        NavSection::Settings => {
-                                            vec![self.render_settings_view(cx).into_any_element()]
-                                        }
-                                        NavSection::Queue => {
-                                            vec![self.render_queue_view(cx).into_any_element()]
-                                        }
-                                        NavSection::Playlists => {
-                                            vec![self.render_playlists_view(cx).into_any_element()]
-                                        }
-                                        _ => self.render_library_grid(avail_w, cx),
-                                    }),
-                            )
-                            .when(self.current_path.is_some(), |col| {
-                                col.child(
-                                    div()
-                                        .pt_1()
-                                        .flex_shrink_0()
-                                        .child(self.render_mini_player(cx)),
-                                )
-                            }),
-                    ),
-            )
-    }
-
-    fn render_support_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("support-modal-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x00000088))
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_support_dialog = false;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .id("support-modal-card")
-                    .w(px(440.0))
-                    .p_6()
-                    .rounded_2xl()
-                    .bg(rgba(0x141824f2))
-                    .border_1()
-                    .border_color(rgba(0xa5b4fc55))
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .on_click(|_, _, _| {})
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2p5()
-                                    .child(
-                                        svg()
-                                            .path("icons/support.svg")
-                                            .size(px(20.0))
-                                            .text_color(rgb(0xf472b6)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_base()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(0xf8fafc))
-                                            .child("Apoyar a KinoPlay"),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("support-modal-x")
-                                    .cursor_pointer()
-                                    .size(px(26.0))
-                                    .rounded_md()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(|h| h.bg(rgba(0xffffff1a)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_support_dialog = false;
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("icons/close.svg")
-                                            .size(px(12.0))
-                                            .text_color(rgb(0x94a3b8)),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0xcbd5e1))
-                            .child("¿Deseas apoyar este proyecto? KinoPlay es 100% nativo en Rust, sin anuncios y hecho con pasion. Tu apoyo en Ko-fi ayuda a seguir mejorandolo."),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id("support-modal-close")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_lg()
-                                    .bg(rgba(0xffffff14))
-                                    .text_xs()
-                                    .text_color(rgb(0xcbd5e1))
-                                    .hover(|h| h.bg(rgba(0xffffff22)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_support_dialog = false;
-                                        cx.notify();
-                                    }))
-                                    .child("Cerrar"),
-                            )
-                            .child(
-                                div()
-                                    .id("support-modal-kofi")
-                                    .cursor_pointer()
-                                    .px_3p5()
-                                    .py_2()
-                                    .rounded_lg()
-                                    .bg(rgba(0xa5b4fc38))
-                                    .border_1()
-                                    .border_color(rgba(0xa5b4fc77))
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(0xffffff))
-                                    .hover(|h| h.bg(rgba(0xa5b4fc55)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        #[cfg(target_os = "windows")]
-                                        {
-                                            use std::os::windows::process::CommandExt;
-                                            let _ = std::process::Command::new("cmd")
-                                                .args(["/C", "start", "", "https://ko-fi.com/leonsivana"])
-                                                .creation_flags(0x08000000)
-                                                .spawn();
-                                        }
-                                        this.support_thanked = true;
-                                        this.status_text = "Gracias por apoyar KinoPlay!".into();
-                                        this.show_support_dialog = false;
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("icons/support.svg")
-                                            .size(px(14.0))
-                                            .text_color(rgb(0xf472b6)),
-                                    )
-                                    .child("Apoyar en Ko-fi (ko-fi.com/leonsivana)"),
-                            ),
-                    ),
-            )
-    }
-
-    fn render_player_mode(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let current_frame = self
-            .engine
-            .shared
-            .frame
-            .lock()
-            .ok()
-            .and_then(|g| g.clone());
-
-        let filename = self
-            .current_path
-            .as_ref()
-            .and_then(|p| p.file_name().and_then(|n| n.to_str()))
-            .unwrap_or("KinoPlay")
-            .to_string();
-
-        let show_overlays =
-            self.controls_visible || self.paused || self.show_queue_drawer || self.show_properties;
-
-        div()
-            .id("player-root")
-            .size_full()
-            .relative()
-            .bg(rgb(0x000000))
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
-                this.last_mouse_move = Instant::now();
-                if !this.controls_visible {
-                    this.controls_visible = true;
-                    cx.notify();
-                }
-            }))
-            .child(
-                div()
-                    .id("full-video-canvas")
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_pause();
-                        cx.notify();
-                    }))
-                    .children(if let Some(frame) = current_frame {
-                        vec![img(ImageSource::Render(frame))
-                            .size_full()
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element()]
-                    } else {
-                        vec![div()
-                            .text_sm()
-                            .text_color(rgb(0x64748b))
-                            .child(self.status_text.clone())
-                            .into_any_element()]
-                    }),
-            )
-            .when(show_overlays, |root| {
-                root.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .px_4()
-                        .py_2p5()
-                        .bg(rgba(0x00000099))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .min_w_0()
-                                .flex_1()
-                                .child(
-                                    self.icon_btn(
-                                        "player-collapse",
-                                        "icons/chevron-down.svg",
-                                        false,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.mode = ViewMode::Library;
-                                        cx.notify();
-                                    })),
-                                )
-                                .child(
-                                    self.icon_btn(
-                                        "player-queue",
-                                        "icons/playlist.svg",
-                                        self.show_queue_drawer,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_queue_drawer = !this.show_queue_drawer;
-                                        cx.notify();
-                                    })),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .h_full()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .window_control_area(WindowControlArea::Drag)
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(0xf8fafc))
-                                        .child(truncate_name(&filename, 64)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    self.icon_btn(
-                                        "player-props",
-                                        "icons/info.svg",
-                                        self.show_properties,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_properties = !this.show_properties;
-                                        cx.notify();
-                                    })),
-                                )
-                                .child(self.render_window_controls("pwin", cx)),
-                        ),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .bottom(px(14.0))
-                        .left(px(16.0))
-                        .right(px(16.0))
-                        .child(self.render_player_controls(cx)),
-                )
-            })
-            .when(self.show_queue_drawer, |root| {
-                let drawer_items: Vec<MediaEntry> = if !self.queue.is_empty() {
-                    self.queue.clone()
-                } else {
-                    let mut list: Vec<MediaEntry> = Vec::new();
-                    if let Some(ref cur) = self.current_path {
-                        if let Some(parent) = cur.parent() {
-                            list = self
-                                .library
-                                .iter()
-                                .filter(|m| m.path.parent() == Some(parent))
-                                .take(50)
-                                .cloned()
-                                .collect();
-                        }
-                        if !list.iter().any(|m| &m.path == cur) {
-                            list.insert(
-                                0,
-                                MediaEntry {
-                                    path: cur.clone(),
-                                    name: cur
-                                        .file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or("Actual")
-                                        .to_string(),
-                                    is_audio: false,
-                                    thumb_path: None,
-                                    size_mb: self.info.size_mb,
-                                    modified_secs: 0,
-                                },
-                            );
-                        }
-                    }
-                    if list.is_empty() {
-                        list = self.library.iter().take(50).cloned().collect();
-                    }
-                    list
-                };
-                let count = drawer_items.len();
-                root.child(
-                    div()
-                        .id("player-queue-drawer")
-                        .absolute()
-                        .top(px(52.0))
-                        .left(px(16.0))
-                        .bottom(px(110.0))
-                        .w(px(300.0))
-                        .rounded_xl()
-                        .bg(rgba(0x111420ee))
-                        .border_1()
-                        .border_color(rgba(0xffffff22))
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|_, _, _, cx| {
-                            cx.stop_propagation();
-                        }))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.stop_propagation();
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(rgb(0xf1f5f9))
-                                        .child(format!("Cola ({count})")),
-                                )
-                                .child(
-                                    div()
-                                        .id("qd-close")
-                                        .cursor_pointer()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .hover(|h| h.bg(rgba(0xffffff1a)))
-                                        .text_xs()
-                                        .text_color(rgb(0x94a3b8))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.show_queue_drawer = false;
-                                            cx.notify();
-                                        }))
-                                        .child("Cerrar"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("queue-drawer-scroll")
-                                .flex_1()
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .children(drawer_items.into_iter().enumerate().map(|(i, m)| {
-                                    let p = m.path.clone();
-                                    let active = self.current_path.as_ref() == Some(&p);
-                                    div()
-                                        .id(SharedString::from(format!("qd-{i}")))
-                                        .cursor_pointer()
-                                        .px_2p5()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(rgba(if active { 0xa5b4fc33 } else { 0x00000000 }))
-                                        .hover(|h| h.bg(rgba(0xffffff18)))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
-                                        .text_xs()
-                                        .text_color(rgb(if active { 0xffffff } else { 0xe2e8f0 }))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_media(p.clone(), true);
-                                            cx.notify();
-                                        }))
-                                        .child(truncate_name(&m.name, 28))
-                                        .child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .text_color(rgb(0x94a3b8))
-                                                .child(if m.is_audio { "Audio" } else { "Video" }),
-                                        )
-                                })),
-                        ),
-                )
-            })
     }
 }
 
-impl Render for RustyPlayApp {
+impl Render for KinoPlayApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bg_key = (self.mode, self.config.bg_style.clone());
-        if self.last_bg_key.as_ref() != Some(&bg_key) {
-            let appearance = match self.mode {
-                ViewMode::Library => bg_appearance_from_style(&self.config.bg_style),
-                ViewMode::Player => WindowBackgroundAppearance::Opaque,
-            };
-            window.set_background_appearance(appearance);
-            self.last_bg_key = Some(bg_key);
-        }
-
-        if let Ok(guard) = self.engine.shared.frame.lock() {
-            if let Some(ref current) = *guard {
-                let changed = self
-                    .last_rendered_frame
-                    .as_ref()
-                    .map(|prev| prev.id != current.id)
-                    .unwrap_or(true);
-                if changed {
-                    if let Some(old) = self.last_rendered_frame.replace(Arc::clone(current)) {
-                        let _ = window.drop_image(old);
-                    }
-                }
-            }
-        }
-
         div()
-            .id("kinoplay-root")
+            .id("app-shell")
             .size_full()
-            .relative()
-            .text_color(rgb(0xf8fafc))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                let typing_search = this.search_focused && this.mode == ViewMode::Library;
-                let typing_hex = this.hex_input_focused && this.mode == ViewMode::Library;
+                let key = ev.keystroke.key.as_str();
 
-                if typing_search || typing_hex {
-                    let key = ev.keystroke.key.as_str();
-                    if typing_hex {
-                        match key {
-                            "escape" => this.hex_input_focused = false,
-                            "backspace" => {
-                                this.hex_input.pop();
-                            }
-                            "enter" => {
-                                if let Ok(parsed) = u32::from_str_radix(this.hex_input.trim(), 16) {
-                                    this.config.solid_color = parsed & 0xffffff;
-                                    let _ = this.config.save();
-                                }
-                                this.hex_input_focused = false;
-                            }
-                            _ => {
-                                if this.hex_input.len() < 6 {
-                                    let ch_opt = ev
-                                        .keystroke
-                                        .key_char
-                                        .as_deref()
-                                        .and_then(|s| s.chars().next())
-                                        .or_else(|| {
-                                            if key.len() == 1 {
-                                                key.chars().next()
-                                            } else {
-                                                None
-                                            }
-                                        });
-                                    if let Some(c) = ch_opt {
-                                        if c.is_ascii_hexdigit() {
-                                            this.hex_input.push(c.to_ascii_lowercase());
-                                            if this.hex_input.len() == 6 {
-                                                if let Ok(parsed) =
-                                                    u32::from_str_radix(&this.hex_input, 16)
-                                                {
-                                                    this.config.solid_color = parsed & 0xffffff;
-                                                    let _ = this.config.save();
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        cx.notify();
-                        return;
-                    }
-
+                if this.search_focused || this.playlist_input_focused || this.pl_focus_field > 0 {
                     match key {
                         "escape" => {
-                            if !this.search_query.is_empty() {
-                                this.search_query.clear();
-                            } else {
-                                this.search_focused = false;
-                            }
+                            this.search_focused = false;
+                            this.playlist_input_focused = false;
+                            this.pl_focus_field = 0;
                         }
                         "backspace" => {
-                            this.search_query.pop();
+                            if this.search_focused {
+                                this.search_query.pop();
+                            } else if this.playlist_input_focused {
+                                this.new_playlist_name.pop();
+                            } else if this.pl_focus_field == 1 {
+                                this.pl_draft_name.pop();
+                            } else if this.pl_focus_field == 2 {
+                                this.pl_draft_desc.pop();
+                            } else if this.pl_focus_field == 3 {
+                                this.pl_lib_search.pop();
+                            }
                         }
                         "enter" => {
+                            if this.playlist_input_focused && !this.new_playlist_name.trim().is_empty() {
+                                let name = this.new_playlist_name.trim().to_string();
+                                this.playlists.push(Playlist {
+                                    name,
+                                    description: String::new(),
+                                    kind: "mixed".to_string(),
+                                    items: Vec::new(),
+                                });
+                                this.selected_playlist_idx = this.playlists.len() - 1;
+                                this.new_playlist_name.clear();
+                                let _ = save_playlists(&this.playlists);
+                            }
                             this.search_focused = false;
-                        }
-                        "space" => {
-                            this.search_query.push(' ');
+                            this.playlist_input_focused = false;
+                            this.pl_focus_field = 0;
                         }
                         _ => {
                             if let Some(ch) = &ev.keystroke.key_char {
-                                if !ch.chars().any(|c| c.is_control()) {
-                                    this.search_query.push_str(ch);
+                                if !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.alt {
+                                    if this.search_focused {
+                                        this.search_query.push_str(ch);
+                                    } else if this.playlist_input_focused {
+                                        this.new_playlist_name.push_str(ch);
+                                    } else if this.pl_focus_field == 1 {
+                                        this.pl_draft_name.push_str(ch);
+                                    } else if this.pl_focus_field == 2 {
+                                        this.pl_draft_desc.push_str(ch);
+                                    } else if this.pl_focus_field == 3 {
+                                        this.pl_lib_search.push_str(ch);
+                                    }
                                 }
-                            } else if key.len() == 1 {
-                                this.search_query.push_str(key);
                             }
                         }
                     }
@@ -3341,26 +941,64 @@ impl Render for RustyPlayApp {
                     return;
                 }
 
-                match ev.keystroke.key.as_str() {
-                    "space" => this.toggle_pause(),
+                if ev.keystroke.modifiers.control {
+                    match key {
+                        "o" => this.open_file_dialog(),
+                        "f" => {
+                            this.mode = ViewMode::Library;
+                            this.search_focused = true;
+                        }
+                        _ => {}
+                    }
+                    cx.notify();
+                    return;
+                }
+
+                match key {
+                    "space" | "k" => this.toggle_pause(),
                     "left" => {
-                        let p = this.current_secs() - 5.0;
+                        let p = (this.current_secs() - 5.0).max(0.0);
                         this.seek_to(p);
                     }
                     "right" => {
                         let p = this.current_secs() + 5.0;
                         this.seek_to(p);
                     }
+                    "j" => {
+                        let p = (this.current_secs() - 10.0).max(0.0);
+                        this.seek_to(p);
+                    }
+                    "l" => {
+                        let p = this.current_secs() + 10.0;
+                        this.seek_to(p);
+                    }
                     "up" => this.set_volume(this.volume + 0.1),
                     "down" => this.set_volume(this.volume - 0.1),
                     "m" => this.toggle_mute(),
-                    "f" => window.toggle_fullscreen(),
-                    "o" => this.open_file_dialog(),
+                    "p" => {
+                        if this.mode == ViewMode::Player {
+                            this.show_queue_drawer = !this.show_queue_drawer;
+                        }
+                    }
+                    "n" => this.play_next(),
+                    "b" => this.play_prev(),
+                    "s" => {
+                        if this.info.width > 0 {
+                            this.subtitles_enabled = !this.subtitles_enabled;
+                        } else {
+                            this.shuffle_mode = !this.shuffle_mode;
+                        }
+                    }
+                    "r" => this.loop_video = !this.loop_video,
                     "escape" => {
-                        if this.show_support_dialog {
-                            this.show_support_dialog = false;
+                        if this.show_audio_cc_popover {
+                            this.show_audio_cc_popover = false;
                         } else if this.show_properties {
                             this.show_properties = false;
+                        } else if this.show_queue_drawer {
+                            this.show_queue_drawer = false;
+                        } else if window.is_fullscreen() {
+                            window.toggle_fullscreen();
                         } else if this.mode == ViewMode::Player {
                             this.mode = ViewMode::Library;
                         }
@@ -3370,27 +1008,14 @@ impl Render for RustyPlayApp {
                 cx.notify();
             }))
             .child(match self.mode {
+                ViewMode::Onboarding => self.render_onboarding_mode(window, cx).into_any_element(),
                 ViewMode::Library => self.render_library_mode(window, cx).into_any_element(),
-                ViewMode::Player => self.render_player_mode(cx).into_any_element(),
-            })
-            .when(self.show_properties, |root| {
-                root.child(self.render_properties_overlay(cx))
-            })
-            .when(self.show_support_dialog, |root| {
-                root.child(self.render_support_dialog(cx))
+                ViewMode::Player => self.render_player_mode(window, cx).into_any_element(),
             })
     }
 }
 
-fn bg_appearance_from_style(style: &str) -> WindowBackgroundAppearance {
-    match style {
-        "transparent" => WindowBackgroundAppearance::Transparent,
-        "opaque" => WindowBackgroundAppearance::Opaque,
-        _ => WindowBackgroundAppearance::Blurred,
-    }
-}
-
-fn truncate_name(s: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_name(s: &str, max_chars: usize) -> String {
     let count = s.chars().count();
     if count <= max_chars {
         s.to_string()
@@ -3400,24 +1025,7 @@ fn truncate_name(s: &str, max_chars: usize) -> String {
     }
 }
 
-fn prop_row(label: &'static str, val: String) -> impl IntoElement {
-    div()
-        .flex()
-        .items_start()
-        .justify_between()
-        .gap_2()
-        .text_size(px(11.5))
-        .child(div().text_color(rgb(0x94a3b8)).child(label))
-        .child(
-            div()
-                .flex_1()
-                .text_right()
-                .text_color(rgb(0xe2e8f0))
-                .child(val),
-        )
-}
-
-fn format_time(secs: f64) -> String {
+pub(crate) fn format_time(secs: f64) -> String {
     let total = secs.max(0.0).floor() as u64;
     let h = total / 3600;
     let m = (total % 3600) / 60;
@@ -3429,6 +1037,45 @@ fn format_time(secs: f64) -> String {
     }
 }
 
+pub(crate) fn bg_appearance_from_style(style: &str) -> WindowBackgroundAppearance {
+    match style {
+        "transparent" => WindowBackgroundAppearance::Transparent,
+        "blurred" => WindowBackgroundAppearance::Blurred,
+        _ => WindowBackgroundAppearance::Opaque,
+    }
+}
+
+fn parse_cli_args(args: &[String]) -> (Vec<PathBuf>, Option<String>, Option<String>) {
+    let mut files = Vec::new();
+    let mut cli_theme = None;
+    let mut cli_lang = None;
+    let mut i = 1;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "--theme" {
+            if let Some(val) = args.get(i + 1) {
+                cli_theme = Some(val.clone());
+                i += 2;
+                continue;
+            }
+        } else if let Some(val) = arg.strip_prefix("--theme=") {
+            cli_theme = Some(val.to_string());
+        } else if arg == "--lang" {
+            if let Some(val) = args.get(i + 1) {
+                cli_lang = Some(val.clone());
+                i += 2;
+                continue;
+            }
+        } else if let Some(val) = arg.strip_prefix("--lang=") {
+            cli_lang = Some(val.to_string());
+        } else if !arg.starts_with('-') {
+            files.push(PathBuf::from(arg));
+        }
+        i += 1;
+    }
+    (files, cli_theme, cli_lang)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--uninstall") {
@@ -3436,22 +1083,54 @@ fn main() {
         return;
     }
 
-    let initial_file = args.get(1).map(PathBuf::from);
-    let config = PlayerConfig::load();
+    let (initial_files, cli_theme, cli_lang) = parse_cli_args(&args);
+    let mut saved_cfg = PlayerConfig::load();
+    if saved_cfg.follow_host_look {
+        if let Some(snap) = resolve_look_path().as_deref().and_then(read_host_look) {
+            apply_host_look_to_config(&mut saved_cfg, &snap);
+        } else {
+            if let Some(ref th) = cli_theme {
+                match th.as_str() {
+                    "light" => saved_cfg.theme_mode = "light".to_string(),
+                    "dark" => saved_cfg.theme_mode = "dark".to_string(),
+                    "black" => {
+                        saved_cfg.theme_mode = "dark".to_string();
+                        saved_cfg.bg_style = "solid".to_string();
+                        saved_cfg.bg_color = 0x050505;
+                    }
+                    "system" => saved_cfg.theme_mode = "system".to_string(),
+                    _ => {}
+                }
+            }
+            if let Some(ref lg) = cli_lang {
+                if lg != "system" {
+                    saved_cfg.language = map_supported_language(lg);
+                }
+            }
+        }
+    }
+    let cfg_for_app = saved_cfg.clone();
 
     Application::with_platform(gpui_platform::current_platform(false))
         .with_assets(PlayerAssets)
         .run(move |cx: &mut App| {
-            let initial_bg = if initial_file.is_some() {
-                WindowBackgroundAppearance::Opaque
-            } else {
-                bg_appearance_from_style(&config.bg_style)
+            let win_size = Size::new(
+                px(saved_cfg.window_w.max(840.0)),
+                px(saved_cfg.window_h.max(560.0)),
+            );
+            let bounds = match (saved_cfg.window_x, saved_cfg.window_y) {
+                (Some(x), Some(y)) => Bounds::new(point(px(x), px(y)), win_size),
+                _ => Bounds::centered(None, win_size, cx),
             };
-            let bounds = Bounds::centered(None, Size::new(px(1120.0), px(700.0)), cx);
+            let win_bounds = if saved_cfg.window_maximized {
+                WindowBounds::Maximized(bounds)
+            } else {
+                WindowBounds::Windowed(bounds)
+            };
             let open_task = cx.open_window(
                 WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_background: initial_bg,
+                    window_bounds: Some(win_bounds),
+                    window_background: bg_appearance_from_style(&saved_cfg.bg_style),
                     titlebar: Some(TitlebarOptions {
                         title: Some("KinoPlay".into()),
                         appears_transparent: true,
@@ -3461,7 +1140,29 @@ fn main() {
                     show: true,
                     ..Default::default()
                 },
-                move |_, cx| cx.new(|cx| RustyPlayApp::new(initial_file.clone(), cx)),
+                move |window, cx| {
+                    let entity =
+                        cx.new(|cx| KinoPlayApp::new(initial_files.clone(), cfg_for_app.clone(), cx));
+                    let entity_for_close = entity.clone();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        let is_max = window.is_maximized();
+                        let b = window.bounds();
+                        entity_for_close.update(cx, |app, _| {
+                            app.engine.stop();
+                            app.config.window_maximized = is_max;
+                            if !is_max && !window.is_fullscreen() {
+                                app.config.window_x = Some(b.origin.x.into());
+                                app.config.window_y = Some(b.origin.y.into());
+                                app.config.window_w = b.size.width.into();
+                                app.config.window_h = b.size.height.into();
+                            }
+                            let _ = app.config.save();
+                        });
+                        cx.quit();
+                        true
+                    });
+                    entity
+                },
             );
             cx.spawn(async move |cx| {
                 if open_task.await.is_err() {

@@ -20,6 +20,7 @@ Native, ultra-fast media player for Windows built with **Rust** and **GPUI**, fe
   - Docked Mini-Player in Library mode when collapsing with `v` (resizes cleanly without overlapping the grid or sidebar).
   - Interactive Queue (`Cola`) and media properties (`i`).
 - **RustyFiles & Windows Integration**:
+  - Follows RustyFiles live `look.json` (`RUSTYFILES_LOOK`) as well as `--theme` and `--lang` launch flags by default (overridable in Settings).
   - Registers `kinoplay.exe` in `HKCU\Software\Classes` (`KinoPlay.Media`, `Applications\kinoplay.exe`, `OpenWithList`, `OpenWithProgids`, `RegisteredApplications`) for **Open With** support.
   - Cleanly removes all registry entries when invoked with `kinoplay.exe --uninstall`.
 - **Privacy & Storage**:
@@ -33,7 +34,7 @@ Native, ultra-fast media player for Windows built with **Rust** and **GPUI**, fe
 ## Download & Installation
 
 1. Ensure `ffmpeg` and `ffprobe` are installed in your `PATH`.
-2. Download `kinoplay-0.1.1-x64.zip` from [GitHub Releases](https://github.com/leonsivanaDev/kinoplay/releases) (built automatically via GitHub Actions).
+2. Download `kinoplay-0.2.0-x64.zip` from [GitHub Releases](https://github.com/leonsivanaDev/kinoplay/releases) (built automatically via GitHub Actions).
 3. Extract and launch `kinoplay.exe` (no console window is opened in release builds).
 4. See [GUIDE.md](GUIDE.md) for usage, shortcuts, and RustyFiles integration.
 
