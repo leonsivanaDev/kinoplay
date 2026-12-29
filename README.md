@@ -37,7 +37,7 @@ Native, ultra-fast media player for Windows built with **Rust** and **GPUI**, fe
 ## Download & Installation
 
 1. Ensure `ffmpeg` and `ffprobe` are installed in your `PATH`.
-2. Download `kinoplay-0.3.0-x64.zip` from [GitHub Releases](https://github.com/leonsivanaDev/kinoplay/releases) (built automatically via GitHub Actions).
+2. Download `kinoplay-0.3.1-x64.zip` from [GitHub Releases](https://github.com/leonsivanaDev/kinoplay/releases) (built automatically via GitHub Actions).
 3. Extract and launch `kinoplay.exe` (no console window is opened in release builds).
 4. See [GUIDE.md](GUIDE.md) for usage, shortcuts, and RustyFiles integration.
 

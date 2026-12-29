@@ -120,7 +120,7 @@ impl KinoPlayApp {
         let mut cfg_bg = config.clone();
         thread::spawn(move || {
             let mut assoc_now = false;
-            if register_windows_file_associations().is_ok() && !cfg_bg.associations_registered {
+            if !cfg_bg.associations_registered && register_windows_file_associations().is_ok() {
                 cfg_bg.associations_registered = true;
                 let _ = cfg_bg.save();
                 assoc_now = true;
