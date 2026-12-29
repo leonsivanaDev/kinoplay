@@ -1,3 +1,4 @@
+use crate::i18n::text as tr;
 use anyhow::{anyhow, Result};
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
@@ -40,6 +41,7 @@ fn default_solid_color() -> u32 {
 #[serde(default)]
 pub struct PlayerConfig {
     pub folders: Vec<String>,
+    pub language: String,
     pub grid_size: String,
     pub sidebar_expanded: bool,
     pub bg_style: String,
@@ -55,6 +57,7 @@ impl Default for PlayerConfig {
     fn default() -> Self {
         Self {
             folders: Vec::new(),
+            language: "system".to_string(),
             grid_size: "medium".to_string(),
             sidebar_expanded: true,
             bg_style: "blurred".to_string(),
@@ -137,19 +140,19 @@ impl MediaEntry {
         let mod_days = (self.modified_secs / 86_400) as i64;
 
         if mod_days >= now_days {
-            return "Hoy".to_string();
+            return tr("Hoy", "오늘").to_string();
         }
         let diff_days = now_days - mod_days;
         if diff_days == 1 {
-            return "Ayer".to_string();
+            return tr("Ayer", "어제").to_string();
         }
         if diff_days <= 7 {
-            return "Esta semana".to_string();
+            return tr("Esta semana", "이번 주").to_string();
         }
         let (now_year, now_month, _) = civil_from_days(now_days);
         let (mod_year, mod_month, _) = civil_from_days(mod_days);
         if now_year == mod_year && now_month == mod_month {
-            return "Este mes".to_string();
+            return tr("Este mes", "이번 달").to_string();
         }
         format!("{mod_year:04}-{mod_month:02}")
     }
@@ -180,7 +183,7 @@ impl MediaEntry {
             'G'..='M' => "G - M",
             'N'..='S' => "N - S",
             'T'..='Z' => "T - Z",
-            _ => "Otros",
+            _ => tr("Otros", "기타"),
         }
     }
 }
@@ -416,7 +419,7 @@ pub fn register_windows_file_associations() -> Result<()> {
         cmd.creation_flags(CREATE_NO_WINDOW);
         let status = cmd.status()?;
         if !status.success() {
-            return Err(anyhow!("reg.exe failed for {:?}", args));
+            return Err(anyhow!(crate::localized_format!("reg.exe failed for {:?}", "reg.exe 실행 실패: {:?}", args)));
         }
         Ok(())
     };
@@ -428,7 +431,7 @@ pub fn register_windows_file_associations() -> Result<()> {
         "/t",
         "REG_SZ",
         "/d",
-        "KinoPlay Media",
+        tr("KinoPlay Media", "KinoPlay 미디어"),
         "/f",
     ])?;
     run_reg(&[
@@ -522,7 +525,7 @@ pub fn register_windows_file_associations() -> Result<()> {
         "/t",
         "REG_SZ",
         "/d",
-        "Reproductor multimedia ligero para Windows",
+        tr("Reproductor multimedia ligero para Windows", "Windows용 경량 미디어 플레이어"),
         "/f",
     ])?;
 
@@ -1081,22 +1084,22 @@ impl MediaEngine {
             .shared
             .frame
             .lock()
-            .map_err(|_| anyhow!("Error de lock en frame"))?;
+            .map_err(|_| anyhow!(tr("Error de lock en frame", "프레임 잠금 오류")))?;
         let frame = guard
             .as_ref()
-            .ok_or_else(|| anyhow!("No hay frame activo para capturar"))?;
+            .ok_or_else(|| anyhow!(tr("No hay frame activo para capturar", "캡처할 활성 프레임이 없습니다")))?;
         let sz = frame.size(0);
         let w = sz.width.0 as u32;
         let h = sz.height.0 as u32;
         let raw = frame
             .as_bytes(0)
-            .ok_or_else(|| anyhow!("No hay bytes en el frame"))?;
+            .ok_or_else(|| anyhow!(tr("No hay bytes en el frame", "프레임 데이터가 없습니다")))?;
         let mut rgba_bytes = raw.to_vec();
         for px in rgba_bytes.chunks_exact_mut(4) {
             px.swap(0, 2);
         }
         let img = RgbaImage::from_raw(w, h, rgba_bytes)
-            .ok_or_else(|| anyhow!("Buffer de imagen invalido"))?;
+            .ok_or_else(|| anyhow!(tr("Buffer de imagen invalido", "잘못된 이미지 버퍼")))?;
         fs::create_dir_all(out_dir)?;
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1161,4 +1164,29 @@ fn compute_decode_size(w: u32, h: u32, max_w: u32) -> (u32, u32) {
     let nw = max_w & !1;
     let nh = ((h as f64 * scale).round() as u32).max(2) & !1;
     (nw, nh)
+}
+
+
+#[cfg(test)]
+mod localization_tests {
+    use super::*;
+
+    #[test]
+    fn older_configuration_defaults_to_system_language() {
+        let config: PlayerConfig = serde_json::from_str(r#"{"grid_size":"large","glass_opacity":65}"#).unwrap();
+        assert_eq!(config.language, "system");
+        assert_eq!(config.grid_size, "large");
+        assert_eq!(config.glass_opacity, 65);
+    }
+
+    #[test]
+    fn explicit_korean_setting_round_trips() {
+        let config = PlayerConfig {
+            language: "ko".into(),
+            ..PlayerConfig::default()
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        let saved: PlayerConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(saved.language, "ko");
+    }
 }
