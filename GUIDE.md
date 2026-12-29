@@ -15,7 +15,7 @@ In **Configuracion -> Apariencia y Cristal**, you can switch between:
 - **Solido** (choose from 7 sober presets or enter any `#RRGGBB` hex color)
 
 ## Interface language
-KinoPlay follows the system UI language by default: Korean systems use the Korean interface, while other systems retain the existing interface. Open **Configuracion (Settings) -> Idioma (Language)** to choose **Sistema (System)**, **Español**, or **한국어**. Restart KinoPlay to apply the choice. The language is saved as `"language": "system"`, `"es"`, or `"ko"` in the existing `config.json`. Existing configuration files without this field continue to work.
+KinoPlay follows the system UI language by default: Korean systems use the Korean interface, while other systems retain the existing interface. Open **Configuracion (Settings) -> Idioma (Language)** to choose **Sistema (System)**, **Español**, or **한국어**. Restart KinoPlay to apply the choice. The language is saved as `"language": "system"`, `"es"`, or `"ko"` in the existing `config.json`. Existing configuration files without this field continue to work. When launched by RustyFiles, KinoPlay follows the host's resolved language from its supplied look file, with the host command-line language as fallback; the standalone preference is retained for direct launches. Reopen KinoPlay after changing the host language.
 
 ## 4. Keyboard Shortcuts (Player)
 - `Space`: Play / Pause

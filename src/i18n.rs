@@ -8,18 +8,32 @@ pub enum Language {
 }
 
 static LANGUAGE: OnceLock<Language> = OnceLock::new();
+static HOST_CONTROLLED: OnceLock<bool> = OnceLock::new();
 
 fn resolve(preference: &str, korean_system: bool) -> Language {
-    match preference
-        .trim()
-        .to_ascii_lowercase()
-        .replace('_', "-")
-        .as_str()
-    {
-        "ko" | "ko-kr" => Language::Korean,
-        "es" => Language::Legacy,
-        _ if korean_system => Language::Korean,
-        _ => Language::Legacy,
+    let normalized = preference.trim().to_ascii_lowercase().replace('_', "-");
+    if normalized == "ko" || normalized.starts_with("ko-") {
+        Language::Korean
+    } else if normalized == "es" || normalized.starts_with("es-") {
+        Language::Legacy
+    } else if korean_system {
+        Language::Korean
+    } else {
+        Language::Legacy
+    }
+}
+
+fn resolve_launch(preference: &str, host_language: Option<&str>, korean_system: bool) -> Language {
+    match host_language {
+        Some(host)
+            if !host.eq_ignore_ascii_case("system") && !host.eq_ignore_ascii_case("auto") =>
+        {
+            // An explicit non-Korean host locale must not revert to Korean just
+            // because the OS is Korean. Unsupported languages keep the legacy UI.
+            resolve(host, false)
+        }
+        Some(_) => resolve("system", korean_system),
+        None => resolve(preference, korean_system),
     }
 }
 
@@ -49,8 +63,13 @@ fn korean_system() -> bool {
 }
 
 /// Choose once before the app's UI and background initialization start.
-pub fn initialize(preference: &str) {
-    let _ = LANGUAGE.set(resolve(preference, korean_system()));
+pub fn initialize(preference: &str, host_language: Option<&str>) {
+    let _ = HOST_CONTROLLED.set(host_language.is_some());
+    let _ = LANGUAGE.set(resolve_launch(preference, host_language, korean_system()));
+}
+
+pub fn following_host() -> bool {
+    HOST_CONTROLLED.get().copied().unwrap_or(false)
 }
 
 pub fn language() -> Language {
@@ -91,6 +110,21 @@ mod tests {
         assert_eq!(resolve("ko", false), Language::Korean);
         assert_eq!(resolve("KO_kr", false), Language::Korean);
         assert_eq!(resolve("es", true), Language::Legacy);
+    }
+
+    #[test]
+    fn explicit_host_language_wins_without_mutating_standalone_preference() {
+        assert_eq!(
+            resolve_launch("es", Some("ko-Hang-KR"), false),
+            Language::Korean
+        );
+        assert_eq!(resolve_launch("ko", Some("en"), true), Language::Legacy);
+        assert_eq!(
+            resolve_launch("ko", Some("system"), false),
+            Language::Legacy
+        );
+        assert_eq!(resolve_launch("es", Some("system"), true), Language::Korean);
+        assert_eq!(resolve_launch("ko", None, false), Language::Korean);
     }
 
     #[test]

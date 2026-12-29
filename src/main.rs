@@ -2,6 +2,7 @@
 
 mod assets;
 mod i18n;
+mod launch;
 mod player;
 
 use i18n::text as tr;
@@ -1854,11 +1855,15 @@ impl RustyPlayApp {
             ("mica", tr("Mica", "미카")),
             ("opaque", tr("Solido", "단색")),
         ];
-        let language_options = [
-            ("system", tr("Sistema", "시스템")),
-            ("es", "Español"),
-            ("ko", "한국어"),
-        ];
+        let language_options = if i18n::following_host() {
+            Vec::new()
+        } else {
+            vec![
+                ("system", tr("Sistema", "시스템")),
+                ("es", "Español"),
+                ("ko", "한국어"),
+            ]
+        };
         let opacity_presets: [u8; 5] = [25, 45, 65, 85, 100];
         let grid_options = [
             ("compact", tr("Compacto", "작게")),
@@ -1939,10 +1944,16 @@ impl RustyPlayApp {
                                         .child(label)
                                 }),
                             ))
-                            .child(div().text_xs().text_color(rgb(0x94a3b8)).child(tr(
-                                "El cambio se aplica al reiniciar.",
-                                "다시 시작하면 변경 사항이 적용됩니다.",
-                            ))),
+                            .child(div().text_xs().text_color(rgb(0x94a3b8)).child(
+                                if i18n::following_host() {
+                                    tr(
+                                        "El idioma sigue a RustyFiles. Reinicia KinoPlay después de cambiarlo.",
+                                        "언어는 RustyFiles 설정을 따릅니다. 변경 후 KinoPlay를 다시 시작하세요.",
+                                    )
+                                } else {
+                                    tr("El cambio se aplica al reiniciar.", "다시 시작하면 변경 사항이 적용됩니다.")
+                                },
+                            )),
                     )
                     .child(
                         div()
@@ -3501,15 +3512,17 @@ fn format_time(secs: f64) -> String {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--uninstall") {
+    let args = launch::LaunchArgs::parse(std::env::args_os().skip(1));
+    if args.uninstall {
         let _ = unregister_windows_file_associations();
         return;
     }
 
-    let initial_file = args.get(1).map(PathBuf::from);
+    let look_path = std::env::var_os("RUSTYFILES_LOOK").map(PathBuf::from);
+    let host_language = launch::host_language(look_path.as_deref(), args.language.as_deref());
+    let initial_file = args.initial_file;
     let config = PlayerConfig::load();
-    i18n::initialize(&config.language);
+    i18n::initialize(&config.language, host_language.as_deref());
 
     Application::with_platform(gpui_platform::current_platform(false))
         .with_assets(PlayerAssets)
