@@ -255,7 +255,7 @@ impl KinoPlayApp {
                                             .child(self.lang_btn("en", "English", cx))
                                             .child(self.lang_btn("es", "Español", cx))
                                             .child(self.lang_btn("fr", "Français", cx))
-                                            .child(self.lang_btn("pt", "Português", cx)),
+                                            .child(self.lang_btn("pt-BR", "Português (Brasil)", cx)),
                                     ),
                             )
                             .child(div().h(px(1.0)).w_full().bg(th.border))
@@ -936,7 +936,8 @@ impl KinoPlayApp {
 
     fn lang_btn(&self, code: &'static str, label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
         let th = self.app_theme();
-        let active = self.config.language == code;
+        let active = self.config.language.eq_ignore_ascii_case(code)
+            || (code == "pt-BR" && self.config.language.eq_ignore_ascii_case("pt"));
         div()
             .id(SharedString::from(format!("lang-{code}")))
             .cursor_pointer()

@@ -1684,7 +1684,8 @@ pub fn map_supported_language(raw: &str) -> String {
     let lower = raw.trim().to_ascii_lowercase();
     let code = lower.split(['-', '_']).next().unwrap_or("en");
     match code {
-        "es" | "en" | "fr" | "pt" => code.to_string(),
+        "es" | "en" | "fr" => code.to_string(),
+        "pt" => "pt-BR".to_string(),
         _ => "en".to_string(),
     }
 }

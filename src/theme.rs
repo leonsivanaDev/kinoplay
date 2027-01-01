@@ -161,7 +161,9 @@ fn detect_system_dark() -> bool {
 }
 
 pub fn tr<'a>(lang: &str, es: &'a str, en: &'a str, fr: &'a str, pt: &'a str) -> &'a str {
-    match lang {
+    let lower = lang.trim().to_ascii_lowercase();
+    let base = lower.split(['-', '_']).next().unwrap_or("es");
+    match base {
         "en" => en,
         "fr" => fr,
         "pt" => pt,

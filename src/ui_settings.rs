@@ -7,6 +7,7 @@ use crate::player::{
     clear_thumbnail_cache, compute_verification_report, register_windows_file_associations,
     PlayerConfig,
 };
+use crate::theme::tr;
 use crate::{bg_appearance_from_style, KinoPlayApp, ViewMode};
 
 impl KinoPlayApp {
@@ -15,10 +16,11 @@ impl KinoPlayApp {
         th: crate::theme::ThemeColors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let lang = self.config.language.as_str();
         let mode_label = match self.config.bg_style.as_str() {
-            "transparent" => "Transparente",
-            "blurred" => "Blur",
-            _ => "Sólido",
+            "transparent" => tr(lang, "Transparente", "Transparent", "Transparent", "Transparente"),
+            "blurred" => tr(lang, "Blur", "Blur", "Flou", "Desfoque"),
+            _ => tr(lang, "Sólido", "Solid", "Solide", "Sólido"),
         };
         let acc_hex = format!("#{:06X}", self.config.accent_color & 0xffffff);
         let lang_upper = self.config.language.to_ascii_uppercase();
@@ -43,13 +45,13 @@ impl KinoPlayApp {
                                     .text_lg()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(th.text_primary)
-                                    .child("Ajustes de la aplicación"),
+                                    .child(tr(lang, "Ajustes de la aplicación", "Application settings", "Paramètres de l'application", "Configurações do aplicativo")),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(th.text_secondary)
-                                    .child("Personaliza el tema, transparencia de ventana, colores de acento, idioma y preferencias de reproducción"),
+                                    .child(tr(lang, "Personaliza el tema, transparencia de ventana, colores de acento, idioma y preferencias de reproducción", "Customize theme, window transparency, accent colors, language and playback preferences", "Personnalisez le thème, la transparence, les couleurs d'accent, la langue et la lecture", "Personalize o tema, transparência da janela, cores de destaque, idioma e preferências de reprodução")),
                             ),
                     )
                     .child(
@@ -67,7 +69,7 @@ impl KinoPlayApp {
                                     .border_color(th.border)
                                     .text_size(px(10.5))
                                     .text_color(th.text_secondary)
-                                    .child(format!("Modo: {mode_label} · {acc_hex} · {lang_upper}")),
+                                    .child(format!("{}: {mode_label} · {acc_hex} · {lang_upper}", tr(lang, "Modo", "Mode", "Mode", "Modo"))),
                             )
                             .child(
                                 div()
@@ -104,7 +106,7 @@ impl KinoPlayApp {
                                         cx.notify();
                                     }))
                                     .child(svg().path("icons/refresh.svg").size(px(12.0)).text_color(th.text_secondary))
-                                    .child("Restablecer"),
+                                    .child(tr(lang, "Restablecer", "Reset", "Réinitialiser", "Restaurar")),
                             )
                             .child(
                                 div()
@@ -123,11 +125,18 @@ impl KinoPlayApp {
                                     .hover(|h| h.bg(th.accent_hover))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let _ = this.config.save();
-                                        this.status_text = "Ajustes guardados".into();
+                                        this.status_text = tr(
+                                            &this.config.language,
+                                            "Ajustes guardados",
+                                            "Settings saved",
+                                            "Paramètres enregistrés",
+                                            "Configurações salvas",
+                                        )
+                                        .into();
                                         cx.notify();
                                     }))
                                     .child(svg().path("icons/check.svg").size(px(12.0)).text_color(rgb(0xffffff)))
-                                    .child("Guardar cambios"),
+                                    .child(tr(lang, "Guardar cambios", "Save changes", "Enregistrer", "Salvar alterações")),
                             ),
                     ),
             )
@@ -166,13 +175,13 @@ impl KinoPlayApp {
                                             .text_sm()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(th.text_primary)
-                                            .child("Apariencia y modo de ventana"),
+                                            .child(tr(lang, "Apariencia y modo de ventana", "Appearance & window mode", "Apparence et mode de fenêtre", "Aparência e modo da janela")),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(11.0))
                                             .text_color(th.text_secondary)
-                                            .child("Elige el tema base y el acabado de la superficie de KinoPlay (aplica en tiempo real)"),
+                                            .child(tr(lang, "Elige el tema base y el acabado de la superficie de KinoPlay (aplica en tiempo real)", "Choose the base theme and window surface finish (applies live)", "Choisissez le thème de base et la finition de surface (en temps réel)", "Escolha o tema base e o acabamento da janela do KinoPlay (em tempo real)")),
                                     ),
                             ),
                     )
@@ -182,15 +191,15 @@ impl KinoPlayApp {
                             .flex()
                             .flex_col()
                             .gap_1p5()
-                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(th.text_secondary).child("Tema base"))
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(th.text_secondary).child(tr(lang, "Tema base", "Base theme", "Thème de base", "Tema base")))
                             .child(
                                 div()
                                     .grid()
                                     .grid_cols(3)
                                     .gap_3()
-                                    .child(self.set_theme_pill("light", "Claro", "Editorial Ivory", th, cx))
-                                    .child(self.set_theme_pill("dark", "Oscuro", "Cine nocturno", th, cx))
-                                    .child(self.set_theme_pill("system", "Automático", "Según sistema", th, cx)),
+                                    .child(self.set_theme_pill("light", tr(lang, "Claro", "Light", "Clair", "Claro"), tr(lang, "Editorial Ivory", "Editorial Ivory", "Ivoire éditorial", "Marfim editorial"), th, cx))
+                                    .child(self.set_theme_pill("dark", tr(lang, "Oscuro", "Dark", "Sombre", "Escuro"), tr(lang, "Cine nocturno", "Night cinema", "Cinéma nocturne", "Cinema noturno"), th, cx))
+                                    .child(self.set_theme_pill("system", tr(lang, "Automático", "Automatic", "Automatique", "Automático"), tr(lang, "Según sistema", "Follow system", "Selon le système", "Seguir sistema"), th, cx)),
                             ),
                     )
                     // Estilo de superficie (3 cards)
@@ -199,15 +208,15 @@ impl KinoPlayApp {
                             .flex()
                             .flex_col()
                             .gap_1p5()
-                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(th.text_secondary).child("Estilo de superficie"))
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(th.text_secondary).child(tr(lang, "Estilo de superficie", "Surface style", "Style de surface", "Estilo de superfície")))
                             .child(
                                 div()
                                     .grid()
                                     .grid_cols(3)
                                     .gap_3()
-                                    .child(self.set_surface_pill("transparent", "Transparente", "Deja ver el fondo detrás", "45%", th, cx))
-                                    .child(self.set_surface_pill("blurred", "Blur (Cristal)", "Desenfoque esmerilado", "24px", th, cx))
-                                    .child(self.set_surface_pill("opaque", "Sólido", "Opacidad editorial total", "100%", th, cx)),
+                                    .child(self.set_surface_pill("transparent", tr(lang, "Transparente", "Transparent", "Transparent", "Transparente"), tr(lang, "Deja ver el fondo detrás", "Shows the desktop behind", "Laisse voir l'arrière-plan", "Mostra o fundo atrás"), "45%", th, cx))
+                                    .child(self.set_surface_pill("blurred", tr(lang, "Blur (Cristal)", "Blur (Glass)", "Flou (Verre)", "Desfoque (Vidro)"), tr(lang, "Desenfoque esmerilado", "Frosted blur effect", "Flou dépoli", "Efeito de vidro fosco"), "24px", th, cx))
+                                    .child(self.set_surface_pill("opaque", tr(lang, "Sólido", "Solid", "Solide", "Sólido"), tr(lang, "Opacidad editorial total", "Full solid opacity", "Opacité totale", "Opacidade total"), "100%", th, cx)),
                             ),
                     )
                     // Intensidad de desenfoque y opacidad slider
@@ -231,7 +240,7 @@ impl KinoPlayApp {
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(th.text_primary)
-                                            .child("Intensidad de desenfoque y opacidad"),
+                                            .child(tr(lang, "Intensidad de desenfoque y opacidad", "Blur & opacity intensity", "Intensité du flou et de l'opacité", "Intensidade do desfoque e opacidade")),
                                     )
                                     .child(
                                         div()
@@ -313,34 +322,34 @@ impl KinoPlayApp {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(th.text_primary).child("Colores de acento y fondo"))
-                                    .child(div().text_size(px(11.0)).text_color(th.text_secondary).child("Personaliza botones activos, barras y color de fondo")),
+                                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(th.text_primary).child(tr(lang, "Colores de acento y fondo", "Accent & background colors", "Couleurs d'accent et de fond", "Cores de destaque e fundo")))
+                                    .child(div().text_size(px(11.0)).text_color(th.text_secondary).child(tr(lang, "Personaliza botones activos, barras y color de fondo", "Customize active buttons, bars and background color", "Personnalisez les boutons actifs, barres et couleur de fond", "Personalize botões ativos, barras e cor de fundo"))),
                             )
                             .child(
                                 div()
                                     .grid()
                                     .grid_cols(3)
                                     .gap_2()
-                                    .child(self.set_accent_chip("Siena", 0x8B2B0E, th, cx))
-                                    .child(self.set_accent_chip("Cobalto", 0x0051D5, th, cx))
-                                    .child(self.set_accent_chip("Esmeralda", 0x166534, th, cx))
-                                    .child(self.set_accent_chip("Ciruela", 0x6B21A8, th, cx))
-                                    .child(self.set_accent_chip("Grafito", 0x27272A, th, cx))
-                                    .child(self.set_accent_chip("Índigo", 0x2563EB, th, cx)),
+                                    .child(self.set_accent_chip(tr(lang, "Siena", "Sienna", "Sienne", "Siena"), 0x8B2B0E, th, cx))
+                                    .child(self.set_accent_chip(tr(lang, "Cobalto", "Cobalt", "Cobalt", "Cobalto"), 0x0051D5, th, cx))
+                                    .child(self.set_accent_chip(tr(lang, "Esmeralda", "Emerald", "Émeraude", "Esmeralda"), 0x166534, th, cx))
+                                    .child(self.set_accent_chip(tr(lang, "Ciruela", "Plum", "Prune", "Ameixa"), 0x6B21A8, th, cx))
+                                    .child(self.set_accent_chip(tr(lang, "Grafito", "Graphite", "Graphite", "Grafite"), 0x27272A, th, cx))
+                                    .child(self.set_accent_chip(tr(lang, "Índigo", "Indigo", "Indigo", "Índigo"), 0x2563EB, th, cx)),
                             )
                             .child(div().h(px(1.0)).w_full().bg(th.border))
-                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(th.text_secondary).child("Color de fondo"))
+                            .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).text_color(th.text_secondary).child(tr(lang, "Color de fondo", "Background color", "Couleur de fond", "Cor de fundo")))
                             .child(
                                 div()
                                     .grid()
                                     .grid_cols(3)
                                     .gap_2()
                                     .child(self.set_bg_chip("Auto", 0, th, cx))
-                                    .child(self.set_bg_chip("Ivory", 0xFBF8F3, th, cx))
-                                    .child(self.set_bg_chip("Arena", 0xEFE6D8, th, cx))
-                                    .child(self.set_bg_chip("Pizarra", 0x141210, th, cx))
-                                    .child(self.set_bg_chip("Noche", 0x0F172A, th, cx))
-                                    .child(self.set_bg_chip("Bosque", 0x0E1A14, th, cx)),
+                                    .child(self.set_bg_chip(tr(lang, "Ivory", "Ivory", "Ivoire", "Marfim"), 0xFBF8F3, th, cx))
+                                    .child(self.set_bg_chip(tr(lang, "Arena", "Sand", "Sable", "Areia"), 0xEFE6D8, th, cx))
+                                    .child(self.set_bg_chip(tr(lang, "Pizarra", "Slate", "Ardoise", "Ardósia"), 0x141210, th, cx))
+                                    .child(self.set_bg_chip(tr(lang, "Noche", "Night", "Nuit", "Noite"), 0x0F172A, th, cx))
+                                    .child(self.set_bg_chip(tr(lang, "Bosque", "Forest", "Forêt", "Floresta"), 0x0E1A14, th, cx)),
                             ),
                     )
                     .child(
@@ -358,15 +367,15 @@ impl KinoPlayApp {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(th.text_primary).child("Idioma y subtítulos"))
-                                    .child(div().text_size(px(11.0)).text_color(th.text_secondary).child("Configura el idioma de la app y las pistas predeterminadas")),
+                                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(th.text_primary).child(tr(lang, "Idioma y subtítulos", "Language & subtitles", "Langue et sous-titres", "Idioma e legendas")))
+                                    .child(div().text_size(px(11.0)).text_color(th.text_secondary).child(tr(lang, "Configura el idioma de la app y las pistas predeterminadas", "Configure app language and default tracks", "Configurez la langue et les pistes par défaut", "Configure o idioma do aplicativo e as faixas padrão"))),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap_1p5()
-                                    .child(div().text_size(px(11.0)).text_color(th.text_secondary).child("Idioma de la interfaz"))
+                                    .child(div().text_size(px(11.0)).text_color(th.text_secondary).child(tr(lang, "Idioma de la interfaz", "Interface language", "Langue de l'interface", "Idioma da interface")))
                                     .child(
                                         div()
                                             .flex()
@@ -375,7 +384,7 @@ impl KinoPlayApp {
                                             .child(self.set_lang_chip("es", "Español", th, cx))
                                             .child(self.set_lang_chip("en", "English", th, cx))
                                             .child(self.set_lang_chip("fr", "Français", th, cx))
-                                            .child(self.set_lang_chip("pt", "Português", th, cx)),
+                                            .child(self.set_lang_chip("pt-BR", "Português (Brasil)", th, cx)),
                                     ),
                             )
                             .child(
@@ -395,16 +404,22 @@ impl KinoPlayApp {
                                             .flex()
                                             .flex_col()
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.config.default_sub_lang = if this.config.default_sub_lang == "es" {
-                                                    "en".into()
-                                                } else {
-                                                    "es".into()
+                                                this.config.default_sub_lang = match this.config.default_sub_lang.to_ascii_lowercase().as_str() {
+                                                    "es" => "en".into(),
+                                                    "en" => "pt-BR".into(),
+                                                    _ => "es".into(),
                                                 };
                                                 let _ = this.config.save();
                                                 cx.notify();
                                             }))
-                                            .child(div().text_size(px(10.0)).text_color(th.text_muted).child("Subtítulos por defecto"))
-                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(th.text_primary).child(if self.config.default_sub_lang == "es" { "Español (.srt / .ass)" } else { "English (.srt / .ass)" })),
+                                            .child(div().text_size(px(10.0)).text_color(th.text_muted).child(tr(lang, "Subtítulos por defecto", "Default subtitles", "Sous-titres par défaut", "Legendas padrão")))
+                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(th.text_primary).child(
+                                                match self.config.default_sub_lang.to_ascii_lowercase().as_str() {
+                                                    "es" => "Español (.srt / .ass)",
+                                                    "pt" | "pt-br" => "Português (BR) (.srt / .ass)",
+                                                    _ => "English (.srt / .ass)",
+                                                }
+                                            )),
                                     )
                                     .child(
                                         div()
@@ -426,8 +441,12 @@ impl KinoPlayApp {
                                                 let _ = this.config.save();
                                                 cx.notify();
                                             }))
-                                            .child(div().text_size(px(10.0)).text_color(th.text_muted).child("Audio predeterminado"))
-                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(th.text_primary).child(if self.config.default_audio_mode == "original" { "Pista original" } else { "Estéreo 48 kHz" })),
+                                            .child(div().text_size(px(10.0)).text_color(th.text_muted).child(tr(lang, "Audio predeterminado", "Default audio", "Audio par défaut", "Áudio padrão")))
+                                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(th.text_primary).child(if self.config.default_audio_mode == "original" {
+                                                tr(lang, "Pista original", "Original track", "Piste originale", "Faixa original")
+                                            } else {
+                                                tr(lang, "Estéreo 48 kHz", "Stereo 48 kHz", "Stéréo 48 kHz", "Estéreo 48 kHz")
+                                            })),
                                     ),
                             ),
                     ),
@@ -452,8 +471,8 @@ impl KinoPlayApp {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(th.text_primary).child("Biblioteca y reproducción"))
-                                    .child(div().text_size(px(11.0)).text_color(th.text_secondary).child("Comportamiento del reproductor, decodificación y asociación de archivos")),
+                                    .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(th.text_primary).child(tr(lang, "Biblioteca y reproducción", "Library & playback", "Bibliothèque et lecture", "Biblioteca e reprodução")))
+                                    .child(div().text_size(px(11.0)).text_color(th.text_secondary).child(tr(lang, "Comportamiento del reproductor, decodificación y asociación de archivos", "Player behavior, decoding and file associations", "Comportement du lecteur, décodage et associations", "Comportamento do reprodutor, decodificação e associação de arquivos"))),
                             )
                             .child(
                                 div()
@@ -475,11 +494,18 @@ impl KinoPlayApp {
                                                 if register_windows_file_associations().is_ok() {
                                                     this.config.associations_registered = true;
                                                     let _ = this.config.save();
-                                                    this.status_text = "KinoPlay registrado en Abrir con".into();
+                                                    this.status_text = tr(
+                                                        &this.config.language,
+                                                        "KinoPlay registrado en Abrir con",
+                                                        "KinoPlay registered in Open with",
+                                                        "KinoPlay enregistré dans Ouvrir avec",
+                                                        "KinoPlay registrado em Abrir com",
+                                                    )
+                                                    .into();
                                                 }
                                                 cx.notify();
                                             }))
-                                            .child("Registrar en \"Abrir con\""),
+                                            .child(tr(lang, "Registrar en \"Abrir con\"", "Register in \"Open with\"", "Enregistrer dans \"Ouvrir avec\"", "Registrar em \"Abrir com\"")),
                                     )
                                     .child(
                                         div()
@@ -499,7 +525,7 @@ impl KinoPlayApp {
                                                 this.mode = ViewMode::Onboarding;
                                                 cx.notify();
                                             }))
-                                            .child("Verificar librerías"),
+                                            .child(tr(lang, "Verificar librerías", "Verify libraries", "Vérifier les bibliothèques", "Verificar bibliotecas")),
                                     ),
                             ),
                     )
@@ -511,8 +537,8 @@ impl KinoPlayApp {
                             .child(
                                 self.set_toggle_card(
                                     "set-tog-scan",
-                                    "Escaneo automático al iniciar",
-                                    "Detecta nuevos archivos en carpetas vinculadas",
+                                    tr(lang, "Escaneo automático al iniciar", "Auto-scan on startup", "Analyse auto au démarrage", "Varredura automática ao iniciar"),
+                                    tr(lang, "Detecta nuevos archivos en carpetas vinculadas", "Detects new files in linked folders", "Détecte les nouveaux fichiers dans vos dossiers", "Detecta novos arquivos nas pastas vinculadas"),
                                     self.config.auto_scan_on_start,
                                     th,
                                 )
@@ -525,8 +551,8 @@ impl KinoPlayApp {
                             .child(
                                 self.set_toggle_card(
                                     "set-tog-hw",
-                                    "Aceleración por hardware (GPU)",
-                                    "Decodificación fluida para video 4K HDR y HEVC",
+                                    tr(lang, "Aceleración por hardware (GPU)", "Hardware acceleration (GPU)", "Accélération matérielle (GPU)", "Aceleração por hardware (GPU)"),
+                                    tr(lang, "Decodificación fluida para video 4K HDR y HEVC", "Smooth decoding for 4K HDR and HEVC video", "Décodage fluide pour la vidéo 4K HDR et HEVC", "Decodificação fluida para vídeo 4K HDR e HEVC"),
                                     self.config.hw_accel,
                                     th,
                                 )
@@ -539,8 +565,8 @@ impl KinoPlayApp {
                             .child(
                                 self.set_toggle_card(
                                     "set-tog-cont",
-                                    "Reproducción continua",
-                                    "Salta automáticamente al siguiente elemento de la cola",
+                                    tr(lang, "Reproducción continua", "Continuous playback", "Lecture continue", "Reprodução contínua"),
+                                    tr(lang, "Salta automáticamente al siguiente elemento de la cola", "Automatically advances to the next item in queue", "Passe automatiquement à l'élément suivant", "Avança automaticamente para o próximo item da fila"),
                                     self.config.continuous_play,
                                     th,
                                 )
@@ -553,8 +579,8 @@ impl KinoPlayApp {
                             .child(
                                 self.set_toggle_card(
                                     "set-tog-hide",
-                                    "Ocultar controles flotantes",
-                                    "Esconde la barra flotante tras 3 s de inactividad",
+                                    tr(lang, "Ocultar controles flotantes", "Auto-hide floating controls", "Masquer les contrôles flottants", "Ocultar controles flutuantes"),
+                                    tr(lang, "Esconde la barra flotante tras 3 s de inactividad", "Hides the floating bar after 3 s of inactivity", "Masque la barre flottante après 3 s d'inactivité", "Esconde a barra flutuante após 3 s de inatividade"),
                                     self.config.auto_hide_controls,
                                     th,
                                 )
@@ -583,7 +609,7 @@ impl KinoPlayApp {
                                 this.rescan_library();
                                 cx.notify();
                             }))
-                            .child("Limpiar caché de carátulas y miniaturas"),
+                            .child(tr(lang, "Limpiar caché de carátulas y miniaturas", "Clear covers & thumbnails cache", "Vider le cache des vignettes", "Limpar cache de capas e miniaturas")),
                     ),
             )
     }
@@ -739,7 +765,8 @@ impl KinoPlayApp {
         th: crate::theme::ThemeColors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let active = self.config.language == code;
+        let active = self.config.language.eq_ignore_ascii_case(code)
+            || (code == "pt-BR" && self.config.language.eq_ignore_ascii_case("pt"));
         div()
             .id(SharedString::from(format!("set-lang-{code}")))
             .cursor_pointer()
